@@ -19,6 +19,8 @@ import ma.sinistrepro.indemnities.exception.ResourceNotFoundException;
 import ma.sinistrepro.indemnities.outbox.OutboxEvent;
 import ma.sinistrepro.indemnities.outbox.OutboxRepository;
 import ma.sinistrepro.indemnities.repository.IndemnityRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,6 +28,13 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Transactional
 public class IndemnityService {
+
+    private static final Logger log = LoggerFactory.getLogger(IndemnityService.class);
+
+    // Statuts du sinistre, définis par service-sinistres.
+    private static final String STATUT_EN_EXPERTISE = "EN_EXPERTISE";
+    private static final String STATUT_INDEMNISE = "INDEMNISE";
+    private static final String STATUT_REFUSE = "REFUSE";
 
     private final IndemnityRepository indemnityRepository;
     private final ClaimServiceClient claimServiceClient;
@@ -78,8 +87,14 @@ public class IndemnityService {
             return;
         }
 
-        calculateIndemnity(claimId);
+        try {
+            calculateIndemnity(claimId);
+        } catch (ResourceConflictException exception) {
+            // Le sinistre a été refusé entre-temps : réessayer le message n'y changerait rien.
+            log.warn("Calcul ignoré pour le sinistre {} : {}", claimId, exception.getMessage());
+        }
     }
+
     public IndemnityResponse calculateIndemnity(Long claimId) {
 
         if (claimId == null || claimId <= 0) {
@@ -99,6 +114,12 @@ public class IndemnityService {
         if (claim == null) {
             throw new ResourceNotFoundException(
                     "Le sinistre demandé est introuvable : " + claimId
+            );
+        }
+
+        if (STATUT_REFUSE.equals(claim.statut())) {
+            throw new ResourceConflictException(
+                    "Le sinistre " + claimId + " est refusé : aucune indemnité ne peut être calculée."
             );
         }
 
@@ -158,6 +179,8 @@ public class IndemnityService {
             );
         }
 
+        verifyClaimAcceptsIndemnity(request.getClaimId());
+
         Indemnity indemnity = new Indemnity();
         indemnity.setClaimId(request.getClaimId());
         indemnity.setMontantCalcule(request.getMontantCalcule());
@@ -195,6 +218,14 @@ public class IndemnityService {
         if (claim == null || claim.policyId() == null) {
             throw new IllegalArgumentException(
                     "Impossible de récupérer la police associée au sinistre."
+            );
+        }
+
+        // Un sinistre refusé après le calcul de l'indemnité ne doit jamais être payé.
+        if (!STATUT_EN_EXPERTISE.equals(claim.statut())) {
+            throw new ResourceConflictException(
+                    "Le sinistre " + indemnity.getClaimId() + " est " + claim.statut()
+                            + " : seul un sinistre " + STATUT_EN_EXPERTISE + " peut être indemnisé."
             );
         }
 
@@ -240,6 +271,14 @@ public class IndemnityService {
     }
 
     @Transactional(readOnly = true)
+    public List<IndemnityResponse> getIndemnitiesByClaimIds(List<Long> claimIds) {
+        return indemnityRepository.findByClaimIdIn(claimIds)
+                .stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
     public IndemnityResponse getIndemnityById(Long id) {
         return toResponse(findIndemnityById(id));
     }
@@ -254,11 +293,13 @@ public class IndemnityService {
             );
         }
 
-        if (!indemnity.getClaimId().equals(request.getClaimId())
-                && indemnityRepository.existsByClaimId(request.getClaimId())) {
-            throw new ResourceConflictException(
-                    "Une indemnité existe déjà pour ce sinistre : " + request.getClaimId()
-            );
+        if (!indemnity.getClaimId().equals(request.getClaimId())) {
+            if (indemnityRepository.existsByClaimId(request.getClaimId())) {
+                throw new ResourceConflictException(
+                        "Une indemnité existe déjà pour ce sinistre : " + request.getClaimId()
+                );
+            }
+            verifyClaimAcceptsIndemnity(request.getClaimId());
         }
 
         indemnity.setClaimId(request.getClaimId());
@@ -278,6 +319,24 @@ public class IndemnityService {
         }
 
         indemnityRepository.delete(indemnity);
+    }
+
+    // Validation de la référence distante : le sinistre doit exister (404 sinon) et être encore ouvert.
+    private void verifyClaimAcceptsIndemnity(Long claimId) {
+        ClaimResponse claim = claimServiceClient.getClaimById(claimId);
+
+        if (claim == null) {
+            throw new ResourceNotFoundException(
+                    "Le sinistre demandé est introuvable : " + claimId
+            );
+        }
+
+        if (STATUT_REFUSE.equals(claim.statut()) || STATUT_INDEMNISE.equals(claim.statut())) {
+            throw new ResourceConflictException(
+                    "Le sinistre " + claimId + " est " + claim.statut()
+                            + " : il n'accepte plus d'indemnité."
+            );
+        }
     }
 
     private Indemnity findIndemnityById(Long id) {
