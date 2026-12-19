@@ -15,6 +15,12 @@ public interface PolicyService {
 
     PolicyResponse createPolicy(PolicyRequest request);
 
+    /**
+     * Creates a policy at most once per idempotency key (optional).
+     * The same request sent again with the same key returns the policy already created.
+     */
+    PolicyCreation createPolicy(PolicyRequest request, String idempotencyKey);
+
     List<PolicyResponse> findAllPolicies();
 
     PolicyResponse findPolicy(Long policyId);

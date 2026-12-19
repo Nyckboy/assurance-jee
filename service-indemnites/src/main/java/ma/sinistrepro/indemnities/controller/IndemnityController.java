@@ -40,9 +40,13 @@ public class IndemnityController {
         return ResponseEntity.ok(indemnityService.confirmPayment(id));
     }
 
+    // Toutes les indemnités, ou seulement celles des sinistres demandés (?claimIds=1,2 : lu par service-polices).
     @GetMapping
-    public ResponseEntity<List<IndemnityResponse>> getAllIndemnities() {
-        return ResponseEntity.ok(indemnityService.getAllIndemnities());
+    public ResponseEntity<List<IndemnityResponse>> getAllIndemnities(
+            @RequestParam(required = false) List<Long> claimIds) {
+        return ResponseEntity.ok(claimIds == null
+                ? indemnityService.getAllIndemnities()
+                : indemnityService.getIndemnitiesByClaimIds(claimIds));
     }
 
     @GetMapping("/{id}")

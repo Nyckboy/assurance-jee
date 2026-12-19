@@ -32,6 +32,18 @@ $logDirForKafka = $logDir -replace '\\', '/'
     -replace '^log\.dirs=.*', "log.dirs=$logDirForKafka" |
     Set-Content -LiteralPath $configFile -Encoding ascii
 
+# On Windows, Kafka cannot rename log files that it still has open. Deleting messages older than 7 days
+# or compacting a topic therefore fails, and the broker shuts itself down. This local broker keeps everything:
+# delete the data folder to start from an empty broker.
+@(
+    '',
+    'log.retention.ms=-1',
+    'log.retention.bytes=-1',
+    'log.cleaner.enable=false',
+    # Remember what each consumer has read for a year (default: 7 days), so old events are not replayed.
+    'offsets.retention.minutes=525600'
+) | Add-Content -LiteralPath $configFile -Encoding ascii
+
 # Kafka's .bat tools print harmless log4j warnings on stderr, which Windows PowerShell would treat as
 # terminating errors. From here on, the tools' exit codes decide success.
 $ErrorActionPreference = 'Continue'

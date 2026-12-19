@@ -16,19 +16,46 @@ Use JDBC URL `jdbc:h2:mem:policiesdb` in the H2 console, username `sa`, and an e
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `POST` | `/api/policies` | Create a policy. |
+| `POST` | `/api/policies` | Create a policy. Send an `Idempotency-Key` header to create it only once. |
 | `GET` | `/api/policies` | List policies. |
 | `GET` | `/api/policies/{policyId}` | Retrieve a policy and its guarantees. |
+| `GET` | `/api/policies/{policyId}/details` | Retrieve a policy with its claims and their indemnities (see [below](#enriched-view)). |
 | `PUT` | `/api/policies/{policyId}` | Replace policy details. |
 | `DELETE` | `/api/policies/{policyId}` | Delete a policy and its guarantees. |
-| `POST` | `/api/policies/{policyId}/guarantees` | Add a guarantee. |
+| `POST` | `/api/policies/{policyId}/guarantees` | Add a guarantee (one per `libelle`, otherwise `409`). |
 | `PUT` | `/api/policies/{policyId}/guarantees/{guaranteeId}` | Replace a guarantee. |
 | `DELETE` | `/api/policies/{policyId}/guarantees/{guaranteeId}` | Delete a guarantee. |
 | `GET` | `/api/policies/{policyId}/coverage?claimType=COLLISION` | Verify an active policy has a matching guarantee. |
 | `GET` | `/api/policies/{policyId}/claims` | List the claims declared on a policy (recorded from `claim-declared`). |
 | `GET` | `/api/policies/{policyId}/premium-adjustments` | List the premium increases applied after paid indemnities (from `indemnity-paid`). |
 
-The coverage endpoint is the contract that `service-sinistres` will consume later through OpenFeign. A valid request always receives `200 OK` with `covered: true` or `covered: false`; an unknown policy receives `404`.
+The coverage endpoint is the contract that `service-sinistres` and `service-indemnites` consume through OpenFeign. A valid request always receives `200 OK` with `covered: true` or `covered: false`; an unknown policy receives `404`.
+
+## Enriched view
+
+`GET /api/policies/{policyId}/details` composes one answer from three services: the policy (local), its claims (`service-sinistres`) and their indemnities (`service-indemnites`), both read through OpenFeign.
+
+```json
+{
+  "police": { "id": 3, "prime": 660.00, "guarantees": [ ... ] },
+  "sinistres": [
+    { "id": 12, "type": "COLLISION", "statut": "INDEMNISE", "montantRetenu": 4000.00,
+      "indemnite": { "id": 7, "montantCalcule": 3500.00, "statut": "PAYEE" } }
+  ],
+  "totalIndemnise": 3500.00,
+  "complet": true,
+  "avertissements": []
+}
+```
+
+If a remote service is down, the rest is still returned with `complet: false` and a warning. This differs from `GET /api/policies/{policyId}/claims`, which is the policy's own history of claims as they were declared.
+
+## Idempotent creation
+
+`POST /api/policies` accepts an optional `Idempotency-Key` header (up to 100 characters):
+
+- the same key with the same body returns `200` and the policy already created;
+- the same key with another body returns `422`.
 
 ## Kafka: consumes `claim-declared`
 

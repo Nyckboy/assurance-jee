@@ -35,6 +35,17 @@ public class ClaimFile {
     @Column(nullable = false)
     private ClaimStatus statut = ClaimStatus.DECLARE;
 
+    // Set only when the claim is refused.
+    @Column(length = 500)
+    private String motifRefus;
+
+    // Idempotent creation: the caller's Idempotency-Key and a fingerprint of the request it came with.
+    @Column(unique = true, length = 100)
+    private String idempotencyKey;
+
+    @Column(length = 64)
+    private String requestFingerprint;
+
     public ClaimFile() {
     }
 
@@ -96,5 +107,29 @@ public class ClaimFile {
 
     public void setStatut(ClaimStatus statut) {
         this.statut = statut;
+    }
+
+    public String getMotifRefus() {
+        return motifRefus;
+    }
+
+    public void setMotifRefus(String motifRefus) {
+        this.motifRefus = motifRefus;
+    }
+
+    public String getIdempotencyKey() {
+        return idempotencyKey;
+    }
+
+    public void setIdempotencyKey(String idempotencyKey) {
+        this.idempotencyKey = idempotencyKey;
+    }
+
+    public String getRequestFingerprint() {
+        return requestFingerprint;
+    }
+
+    public void setRequestFingerprint(String requestFingerprint) {
+        this.requestFingerprint = requestFingerprint;
     }
 }

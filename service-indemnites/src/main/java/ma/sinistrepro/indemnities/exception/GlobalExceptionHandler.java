@@ -5,6 +5,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -123,6 +124,14 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleGeneralException(
             Exception exception) {
+
+        // Les erreurs HTTP de Spring (URL inconnue, méthode non autorisée...) gardent leur statut.
+        if (exception instanceof ErrorResponse errorResponse) {
+            return buildResponse(
+                    HttpStatus.valueOf(errorResponse.getStatusCode().value()),
+                    errorResponse.getBody().getDetail()
+            );
+        }
 
         return buildResponse(
                 HttpStatus.INTERNAL_SERVER_ERROR,

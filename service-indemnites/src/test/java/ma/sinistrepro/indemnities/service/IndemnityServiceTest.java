@@ -12,6 +12,8 @@ import ma.sinistrepro.indemnities.exception.ResourceNotFoundException;
 import ma.sinistrepro.indemnities.exception.ResourceConflictException;
 import ma.sinistrepro.indemnities.repository.IndemnityRepository;
 import org.junit.jupiter.api.BeforeEach;
+import ma.sinistrepro.indemnities.outbox.OutboxRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -209,6 +211,7 @@ class IndemnityServiceTest {
         request.setFranchiseAppliquee(new BigDecimal("1000"));
 
         when(indemnityRepository.existsByClaimId(10L)).thenReturn(false);
+        when(claimServiceClient.getClaimById(10L)).thenReturn(claim);
 
         when(indemnityRepository.save(any(Indemnity.class)))
                 .thenAnswer(invocation -> {
@@ -352,5 +355,87 @@ class IndemnityServiceTest {
         indemnityService.deleteIndemnity(1L);
 
         verify(indemnityRepository).delete(existing);
+    }
+
+    @Test
+    void createIndemnityShouldRejectUnknownClaim() {
+        when(indemnityRepository.existsByClaimId(10L)).thenReturn(false);
+        when(claimServiceClient.getClaimById(10L)).thenReturn(null);
+
+        assertThrows(ResourceNotFoundException.class,
+                () -> indemnityService.createIndemnity(request(10L)));
+
+        verify(indemnityRepository, never()).save(any());
+    }
+
+    @Test
+    void createIndemnityShouldRejectRefusedOrAlreadyPaidClaim() {
+        when(indemnityRepository.existsByClaimId(10L)).thenReturn(false);
+
+        for (String statut : List.of("REFUSE", "INDEMNISE")) {
+            when(claimServiceClient.getClaimById(10L)).thenReturn(claimWithStatus(statut));
+            assertThrows(ResourceConflictException.class,
+                    () -> indemnityService.createIndemnity(request(10L)));
+        }
+
+        verify(indemnityRepository, never()).save(any());
+    }
+
+    @Test
+    void updateIndemnityShouldCheckTheNewClaim() {
+        Indemnity existing = new Indemnity();
+        existing.setId(1L);
+        existing.setClaimId(10L);
+        when(indemnityRepository.findById(1L)).thenReturn(Optional.of(existing));
+        when(indemnityRepository.existsByClaimId(20L)).thenReturn(false);
+        when(claimServiceClient.getClaimById(20L)).thenReturn(null);
+
+        assertThrows(ResourceNotFoundException.class,
+                () -> indemnityService.updateIndemnity(1L, request(20L)));
+
+        verify(indemnityRepository, never()).save(any());
+    }
+
+    @Test
+    void refusedClaimShouldNotBeCalculatedAndItsEventIsSkipped() {
+        when(indemnityRepository.existsByClaimId(10L)).thenReturn(false);
+        when(claimServiceClient.getClaimById(10L)).thenReturn(claimWithStatus("REFUSE"));
+
+        assertThrows(ResourceConflictException.class, () -> indemnityService.calculateIndemnity(10L));
+        assertDoesNotThrow(() -> indemnityService.handleExpertiseCompleted(10L));
+
+        verify(indemnityRepository, never()).save(any());
+    }
+
+    @Test
+    void refusedClaimShouldNeverBePaid() {
+        Indemnity calculated = new Indemnity();
+        calculated.setId(1L);
+        calculated.setClaimId(10L);
+        calculated.setStatut(IndemnityStatus.CALCULEE);
+        OutboxRepository outbox = mock(OutboxRepository.class);
+        IndemnityService service = new IndemnityService(indemnityRepository, claimServiceClient,
+                policyServiceClient, indemnityCalculator, outbox, new ObjectMapper());
+        when(indemnityRepository.findById(1L)).thenReturn(Optional.of(calculated));
+        when(claimServiceClient.getClaimById(10L)).thenReturn(claimWithStatus("REFUSE"));
+
+        assertThrows(ResourceConflictException.class, () -> service.confirmPayment(1L));
+
+        assertEquals(IndemnityStatus.CALCULEE, calculated.getStatut());
+        verifyNoInteractions(outbox);
+        verify(indemnityRepository, never()).save(any());
+    }
+
+    private ClaimResponse claimWithStatus(String statut) {
+        return new ClaimResponse(10L, 20L, "client@test.com", LocalDate.of(2026, 11, 20), "AUTO",
+                new BigDecimal("10000"), new BigDecimal("9000"), statut);
+    }
+
+    private IndemnityRequest request(Long claimId) {
+        IndemnityRequest request = new IndemnityRequest();
+        request.setClaimId(claimId);
+        request.setMontantCalcule(new BigDecimal("7000"));
+        request.setFranchiseAppliquee(new BigDecimal("1000"));
+        return request;
     }
 }

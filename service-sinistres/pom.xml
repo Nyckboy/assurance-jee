@@ -79,6 +79,12 @@
             <artifactId>spring-cloud-starter-openfeign</artifactId>
         </dependency>
 
+        <!-- Circuit Breaker and TimeLimiter around the Feign client -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-circuitbreaker-resilience4j</artifactId>
+        </dependency>
+
         <!-- Spring Cloud Config Server Client -->
         <dependency>
             <groupId>org.springframework.cloud</groupId>

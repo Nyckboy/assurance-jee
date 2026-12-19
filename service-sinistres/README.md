@@ -30,7 +30,10 @@ Il communique avec `service-polices` via Spring Cloud OpenFeign et Eureka, et é
 
 - Déclarer un nouveau sinistre.
 - Consulter un sinistre par son identifiant.
-- Consulter la liste des sinistres.
+- Consulter la liste des sinistres, ou ceux d'une police (`?policyId=`).
+- Consulter un sinistre enrichi : expertises et police (lue via Feign).
+- Corriger ou supprimer un sinistre encore `DECLARE`.
+- Refuser un sinistre après son expertise.
 - Vérifier la couverture d'une police via `service-polices`.
 - Refuser les déclarations non couvertes.
 - Publier l'événement Kafka `claim-declared`.
@@ -68,6 +71,8 @@ Le traitement de l'expertise permet de passer de `DECLARE` à `EN_EXPERTISE`.
 
 La réception d'un événement `indemnity-paid` valide permet de passer de `EN_EXPERTISE` à `INDEMNISE`.
 
+`POST /api/claims/{id}/refuse` permet de passer de `EN_EXPERTISE` à `REFUSE`, avec un motif. `service-indemnites` refuse ensuite de calculer ou de payer une indemnité pour ce sinistre.
+
 ## 4. API REST
 
 URL de base :
@@ -76,15 +81,21 @@ URL de base :
 
 | Méthode | Endpoint | Description |
 |---------|----------|-------------|
-| GET | `/api/claims` | Liste des sinistres |
+| GET | `/api/claims` | Liste des sinistres (`?policyId=3` : ceux d'une police) |
 | GET | `/api/claims/{id}` | Détails d'un sinistre |
-| POST | `/api/claims` | Déclaration d'un sinistre |
+| GET | `/api/claims/{id}/details` | Sinistre avec ses expertises et sa police |
+| POST | `/api/claims` | Déclaration d'un sinistre (en-tête `Idempotency-Key` facultatif) |
+| PUT | `/api/claims/{id}` | Correction d'un sinistre `DECLARE` (la police ne change pas) |
+| DELETE | `/api/claims/{id}` | Suppression d'un sinistre `DECLARE` |
+| POST | `/api/claims/{id}/refuse` | Refus d'un sinistre `EN_EXPERTISE` (`{"motif": "..."}`) |
 | POST | `/api/claims/{claimId}/expertises` | Création d'une expertise |
 | GET | `/api/claims/{claimId}/expertises` | Liste des expertises d'un sinistre |
 
 Les requêtes utilisent des DTO validés avec `@Valid` (`ClaimRequest`, `ExpertiseRequest`) et les réponses des DTO (`ClaimResponse`, `ExpertiseResponse`) : les entités JPA ne sont jamais exposées. L'identifiant, le statut et le montant retenu sont fixés par le service, jamais par l'appelant.
 
-⚠️ `service-indemnites` lit `GET /api/claims/{id}` via Feign : ne pas renommer les champs de `ClaimResponse`.
+**Idempotence :** renvoyer la même déclaration avec le même `Idempotency-Key` renvoie `200` et le sinistre déjà créé, sans nouvel événement Kafka. La même clé avec un autre contenu renvoie `422`.
+
+⚠️ `service-indemnites` (`GET /api/claims/{id}`) et `service-polices` (`GET /api/claims?policyId=`) lisent `ClaimResponse` via Feign : ne pas renommer ses champs.
 
 **Erreurs** (centralisées dans `ApiExceptionHandler`, `@RestControllerAdvice`), toujours au format `{"timestamp","status","error","message"}` :
 
@@ -92,8 +103,8 @@ Les requêtes utilisent des DTO validés avec `@Valid` (`ClaimRequest`, `Experti
 |--------|-----|
 | 400 | Champ invalide (`@Valid`, tous les champs fautifs sont listés), JSON illisible, police inexistante |
 | 404 | Sinistre inexistant |
-| 409 | Expertise sur un sinistre qui n'est pas `DECLARE` |
-| 422 | Sinistre non couvert par la police (avec la raison) |
+| 409 | Action impossible dans le statut actuel (expertise, correction ou suppression hors `DECLARE`, refus hors `EN_EXPERTISE`) |
+| 422 | Sinistre non couvert par la police (avec la raison), ou `Idempotency-Key` réutilisée avec un autre contenu |
 | 503 | `service-polices` injoignable |
 
 ### 4.1. Déclarer un sinistre
@@ -226,6 +237,10 @@ GET /api/policies/{policyId}/coverage?claimType={type}
 Un sinistre ne peut être déclaré que si `covered` vaut `true`.
 
 Le microservice ne consulte jamais directement la base de données de `service-polices`.
+
+### Résilience
+
+`PolicyClient` est protégé par Retry, Circuit Breaker et timeouts, configurés pour tous les services dans [`config-repo/application.properties`](../config-repo/application.properties). Si `service-polices` reste indisponible, une déclaration renvoie `503` ; la vue enrichie est renvoyée sans la police, avec un avertissement.
 
 ## 6. Architecture événementielle Kafka
 
@@ -431,6 +446,8 @@ Ils permettent de tester les événements sans dépendre d'un broker Kafka Docke
 | `ClaimDeclaredKafkaIntegrationTest` | Publication d'un sinistre couvert et absence de publication en cas de refus |
 | `ExpertiseCompletedKafkaIntegrationTest` | Publication de l'expertise, validation du contrat JSON et absence d'événement en cas de rejet |
 | `IndemnityPaidKafkaIntegrationTest` | Réception Kafka, passage à `INDEMNISE`, idempotence, vérification du `policyId` et messages invalides ignorés |
+| `ClaimLifecycleApiTests` | Idempotence (dont requêtes simultanées), correction, suppression, refus, vue enrichie |
+| `PolicyClientResilienceTests` | Retry, Circuit Breaker et timeout sur le client Feign réel |
 | `ClaimApiTests` | API REST (MockMvc) : contrat JSON lu par `service-indemnites`, validation `@Valid`, statuts d'erreur 400/404/409/422/503 |
 
 ### Exécuter tous les tests

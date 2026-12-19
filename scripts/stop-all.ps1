@@ -8,10 +8,59 @@ if (-not (Test-Path -LiteralPath $stateFile)) {
     exit 0
 }
 
+# Stops a process and its children. taskkill writes to stderr when a process is already gone;
+# 'Continue' (local to this function) keeps that from stopping the script.
+function Stop-ProcessTree([int]$processId) {
+    $ErrorActionPreference = 'Continue'
+    & taskkill.exe /PID $processId /T /F 2>$null | Out-Null
+}
+
+function Get-CommandLine([int]$processId) {
+    $process = Get-CimInstance Win32_Process -Filter "ProcessId = $processId" -ErrorAction SilentlyContinue
+    if ($process) { return [string]$process.CommandLine }
+    return ''
+}
+
+# Windows reuses process ids, so a process is only stopped when its command line names the application's folder.
+function Test-BelongsTo([int]$processId, [string]$applicationName) {
+    $directory = Join-Path $projectRoot $applicationName
+    return (Get-CommandLine $processId).IndexOf($directory, [StringComparison]::OrdinalIgnoreCase) -ge 0
+}
+
+function Get-ListeningProcessId([int]$port) {
+    Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty OwningProcess -Unique
+}
+
+$stillRunning = @()
 $processes = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
 foreach ($process in @($processes)) {
-    & taskkill.exe /PID $process.ProcessId /T /F 2>$null | Out-Null
-    Write-Host "Stopped $($process.Name) (launcher PID $($process.ProcessId))."
+    $port = ([Uri]$process.HealthUrl).Port
+
+    if (Test-BelongsTo $process.ProcessId $process.Name) {
+        Stop-ProcessTree $process.ProcessId
+    }
+
+    # The launcher may be gone while its Java process still runs: look for it on the application's port.
+    foreach ($listener in @(Get-ListeningProcessId $port)) {
+        if ($listener -and (Test-BelongsTo $listener $process.Name)) {
+            Stop-ProcessTree $listener
+        }
+    }
+
+    $attempt = 0
+    while ((Get-ListeningProcessId $port) -and $attempt -lt 10) {
+        Start-Sleep -Milliseconds 500
+        $attempt++
+    }
+    if (Get-ListeningProcessId $port) {
+        $stillRunning += $process.Name
+        Write-Warning "$($process.Name): port $port is still in use by process $(Get-ListeningProcessId $port)."
+    }
+    else {
+        Write-Host "Stopped $($process.Name) (port $port is free)."
+    }
 }
 
 Remove-Item -LiteralPath $stateFile -Force
+if ($stillRunning.Count -gt 0) { exit 1 }

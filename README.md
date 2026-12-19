@@ -26,6 +26,8 @@ flowchart LR
     sinistres -->|"Feign: coverage"| polices
     indemnites -->|"Feign"| sinistres
     indemnites -->|"Feign"| polices
+    polices -->|"Feign: enriched view"| sinistres
+    polices -->|"Feign: enriched view"| indemnites
     sinistres -.->|"claim-declared"| polices
     sinistres -.->|"expertise-completed"| indemnites
     indemnites -.->|"indemnity-paid"| sinistres
@@ -59,9 +61,9 @@ Java 21 · Spring Boot 4 · Spring Cloud (Gateway, Config, Eureka, OpenFeign) ·
 | Config server | Done; gateway and all three services connected |
 | Discovery server (Eureka) | Done; gateway and all three services registered |
 | API gateway | Done; load-balanced routes to all three services through Eureka |
-| Policy service | Done: policy and guarantee CRUD, coverage verification, consumes `claim-declared` and `indemnity-paid` (premium rule), emails the policyholder |
-| Claims service | Done: claim and expertise API (Feign coverage check), publishes `claim-declared` and `expertise-completed`, consumes `indemnity-paid` |
-| Indemnity service | Done: indemnity CRUD and calculation (Feign to claims and policies), consumes `expertise-completed`, publishes `indemnity-paid` |
+| Policy service | Done: policy and guarantee CRUD, coverage verification, enriched view of a policy with its claims and indemnities, idempotent creation, consumes `claim-declared` and `indemnity-paid` (premium rule), emails the policyholder |
+| Claims service | Done: claim CRUD, refusal and expertise API (Feign coverage check), enriched view, idempotent creation, publishes `claim-declared` and `expertise-completed`, consumes `indemnity-paid` |
+| Indemnity service | Done: indemnity CRUD, calculation and payment (claim and coverage checked through Feign), consumes `expertise-completed`, publishes `indemnity-paid` |
 | Kafka broker | Done: native single-node broker started by `scripts/start-kafka.ps1`; full event cycle verified with Mailpit |
 | Docker Compose | Planned |
 

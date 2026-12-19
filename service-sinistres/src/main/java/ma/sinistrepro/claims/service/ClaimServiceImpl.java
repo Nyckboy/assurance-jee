@@ -7,6 +7,8 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ma.sinistrepro.claims.exception.ClaimNotCoveredException;
+import ma.sinistrepro.claims.exception.IdempotencyKeyReusedException;
+import ma.sinistrepro.claims.exception.InvalidClaimStatusException;
 import ma.sinistrepro.claims.exception.InvalidRequestException;
 import ma.sinistrepro.claims.exception.PolicyServiceUnavailableException;
 import ma.sinistrepro.claims.exception.ResourceNotFoundException;
@@ -14,6 +16,7 @@ import ma.sinistrepro.claims.exception.ResourceNotFoundException;
 import ma.sinistrepro.claims.client.CoverageResponse;
 import ma.sinistrepro.claims.client.PolicyClient;
 import ma.sinistrepro.claims.domain.ClaimFile;
+import ma.sinistrepro.claims.domain.ClaimStatus;
 import ma.sinistrepro.claims.event.ClaimDeclaredEvent;
 import ma.sinistrepro.claims.repository.ClaimFileRepository;
 
@@ -41,6 +44,12 @@ public class ClaimServiceImpl implements ClaimService {
 
     @Override
     @Transactional(readOnly = true)
+    public List<ClaimFile> getClaimsByPolicyId(Long policyId) {
+        return claimFileRepository.findByPolicyIdOrderByDateSinistreDescIdDesc(policyId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public ClaimFile getClaimById(Long id) {
         if (id == null || id <= 0) {
             throw new InvalidRequestException("Invalid claim ID");
@@ -52,6 +61,94 @@ public class ClaimServiceImpl implements ClaimService {
     @Override
     @Transactional
     public ClaimFile createClaim(ClaimFile claim) {
+        return createClaim(claim, null).claim();
+    }
+
+    @Override
+    @Transactional
+    public ClaimCreation createClaim(ClaimFile claim, String idempotencyKey) {
+        validate(claim);
+
+        String key = Idempotency.normalizeKey(idempotencyKey);
+        String fingerprint = key == null ? null : Idempotency.fingerprint(claim.getPolicyId(),
+                claim.getSouscripteurEmail(), claim.getDateSinistre(), claim.getType(), claim.getMontantDeclare());
+        if (key != null) {
+            ClaimFile existing = claimFileRepository.findByIdempotencyKey(key).orElse(null);
+            if (existing != null) {
+                if (!fingerprint.equals(existing.getRequestFingerprint())) {
+                    throw new IdempotencyKeyReusedException();
+                }
+                // Same request sent again: nothing is saved and no event is published.
+                return new ClaimCreation(existing, false);
+            }
+        }
+
+        verifyCoverage(claim);
+
+        // Ignore identifiers and mutable status submitted by the caller.
+        ClaimFile newClaim = new ClaimFile();
+        newClaim.setPolicyId(claim.getPolicyId());
+        newClaim.setSouscripteurEmail(claim.getSouscripteurEmail());
+        newClaim.setDateSinistre(claim.getDateSinistre());
+        newClaim.setType(claim.getType());
+        newClaim.setMontantDeclare(claim.getMontantDeclare());
+        newClaim.setIdempotencyKey(key);
+        newClaim.setRequestFingerprint(fingerprint);
+
+        ClaimFile saved = claimFileRepository.save(newClaim);
+
+        // Listener publishes only after the surrounding JPA transaction commits.
+        eventPublisher.publishEvent(new ClaimDeclaredEvent(
+                saved.getId(), saved.getPolicyId(), saved.getSouscripteurEmail(),
+                saved.getDateSinistre(), saved.getType(), saved.getMontantDeclare()));
+
+        return new ClaimCreation(saved, true);
+    }
+
+    @Override
+    @Transactional
+    public ClaimFile updateClaim(Long id, ClaimFile changes) {
+        ClaimFile claim = getClaimById(id);
+        requireStatus(claim, ClaimStatus.DECLARE, "modified");
+        validate(changes);
+        if (!claim.getPolicyId().equals(changes.getPolicyId())) {
+            throw new InvalidRequestException("The policy of a claim cannot change");
+        }
+        verifyCoverage(changes);
+
+        claim.setSouscripteurEmail(changes.getSouscripteurEmail());
+        claim.setDateSinistre(changes.getDateSinistre());
+        claim.setType(changes.getType());
+        claim.setMontantDeclare(changes.getMontantDeclare());
+        return claim;
+    }
+
+    @Override
+    @Transactional
+    public void deleteClaim(Long id) {
+        ClaimFile claim = getClaimById(id);
+        requireStatus(claim, ClaimStatus.DECLARE, "deleted");
+        claimFileRepository.delete(claim);
+    }
+
+    @Override
+    @Transactional
+    public ClaimFile refuseClaim(Long id, String motif) {
+        ClaimFile claim = getClaimById(id);
+        requireStatus(claim, ClaimStatus.EN_EXPERTISE, "refused");
+        claim.setStatut(ClaimStatus.REFUSE);
+        claim.setMotifRefus(motif);
+        return claim;
+    }
+
+    private static void requireStatus(ClaimFile claim, ClaimStatus required, String action) {
+        if (claim.getStatut() != required) {
+            throw new InvalidClaimStatusException("Claim " + claim.getId() + " is " + claim.getStatut()
+                    + ": only a claim in status " + required + " can be " + action);
+        }
+    }
+
+    private static void validate(ClaimFile claim) {
         if (claim == null
                 || claim.getPolicyId() == null
                 || claim.getPolicyId() <= 0
@@ -64,7 +161,10 @@ public class ClaimServiceImpl implements ClaimService {
                 || claim.getMontantDeclare().signum() <= 0) {
             throw new InvalidRequestException("Invalid claim data");
         }
+    }
 
+    // Asks service-polices whether the policy is active and covers this type of claim.
+    private void verifyCoverage(ClaimFile claim) {
         final CoverageResponse coverage;
         try {
             coverage = policyClient.verifyCoverage(claim.getPolicyId(), claim.getType());
@@ -78,22 +178,5 @@ public class ClaimServiceImpl implements ClaimService {
             throw new ClaimNotCoveredException("Insurance does not cover this claim"
                     + (coverage == null ? "" : ": " + coverage.reason()));
         }
-
-        // Ignore identifiers and mutable status submitted by the caller.
-        ClaimFile newClaim = new ClaimFile();
-        newClaim.setPolicyId(claim.getPolicyId());
-        newClaim.setSouscripteurEmail(claim.getSouscripteurEmail());
-        newClaim.setDateSinistre(claim.getDateSinistre());
-        newClaim.setType(claim.getType());
-        newClaim.setMontantDeclare(claim.getMontantDeclare());
-
-        ClaimFile saved = claimFileRepository.save(newClaim);
-
-        // Listener publishes only after the surrounding JPA transaction commits.
-        eventPublisher.publishEvent(new ClaimDeclaredEvent(
-                saved.getId(), saved.getPolicyId(), saved.getSouscripteurEmail(),
-                saved.getDateSinistre(), saved.getType(), saved.getMontantDeclare()));
-
-        return saved;
     }
 }
