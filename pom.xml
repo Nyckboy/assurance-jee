@@ -13,6 +13,8 @@
     <description>Insurance-claim microservices workspace</description>
 
     <modules>
+        <!-- First: the services depend on it. -->
+        <module>contrat-event</module>
         <module>config-server</module>
         <module>discovery-server</module>
         <module>api-gateway</module>

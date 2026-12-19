@@ -31,6 +31,12 @@
 		<spring-cloud.version>2025.1.4</spring-cloud.version>
 	</properties>
 	<dependencies>
+		<!-- Saga events shared by the services -->
+		<dependency>
+			<groupId>ma.sinistrepro</groupId>
+			<artifactId>contrat-event</artifactId>
+			<version>0.0.1-SNAPSHOT</version>
+		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-actuator</artifactId>

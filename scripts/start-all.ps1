@@ -86,6 +86,17 @@ function Wait-ForRoute([string]$url, [int]$attempts = 45) {
     Write-Warning "The gateway cannot reach $url yet. Check http://localhost:8761 and .run/logs/api-gateway.out.log"
 }
 
+# The services depend on the contrat-event module, which must be in the local Maven repository first.
+Write-Host 'Building contrat-event...'
+$buildLog = Join-Path $logDirectory 'contrat-event.log'
+$build = Start-Process -FilePath (Join-Path $projectRoot 'service-sinistres/mvnw.cmd') `
+    -ArgumentList '-q', '-f', "`"$(Join-Path $projectRoot 'contrat-event/pom.xml')`"", 'install' `
+    -WorkingDirectory (Join-Path $projectRoot 'service-sinistres') `
+    -WindowStyle Hidden -RedirectStandardOutput $buildLog -PassThru -Wait
+if ($build.ExitCode -ne 0) {
+    throw "Building contrat-event failed. See $buildLog"
+}
+
 $startedProcesses = @()
 try {
     $startedProcesses += Start-Application $configServer
