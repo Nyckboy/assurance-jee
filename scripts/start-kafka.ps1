@@ -40,9 +40,18 @@ $logDirForKafka = $logDir -replace '\\', '/'
     'log.retention.ms=-1',
     'log.retention.bytes=-1',
     'log.cleaner.enable=false',
+    # Same for the broker's own metadata: its old snapshots are read-only files, which Windows does not delete.
+    'metadata.max.retention.ms=-1',
+    # Topics are created by create-kafka-topics.ps1 with their 3 partitions, never by accident.
+    'auto.create.topics.enable=false',
     # Remember what each consumer has read for a year (default: 7 days), so old events are not replayed.
     'offsets.retention.minutes=525600'
 ) | Add-Content -LiteralPath $configFile -Encoding ascii
+
+# Files Kafka had marked for deletion and could not remove: it refuses to start while a read-only one is left.
+if (Test-Path -LiteralPath $logDir) {
+    Get-ChildItem -LiteralPath $logDir -Recurse -File -Filter '*.deleted' | Remove-Item -Force
+}
 
 # Kafka's .bat tools print harmless log4j warnings on stderr, which Windows PowerShell would treat as
 # terminating errors. From here on, the tools' exit codes decide success.
@@ -71,5 +80,8 @@ if (-not $env:KAFKA_HEAP_OPTS) {
 }
 
 Write-Host "Starting Kafka on localhost:9092 (data in $DataDir). Press Ctrl+C to stop it."
+# Creates the topics as soon as the broker answers, while it keeps running in this window.
+Start-Process powershell -NoNewWindow -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass',
+    '-File', "`"$(Join-Path $PSScriptRoot 'create-kafka-topics.ps1')`"", '-KafkaHome', "`"$KafkaHome`""
 & $startScript $configFile
 exit $LASTEXITCODE
