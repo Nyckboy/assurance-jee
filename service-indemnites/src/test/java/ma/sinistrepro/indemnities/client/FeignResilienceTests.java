@@ -32,7 +32,7 @@ import org.springframework.web.context.WebApplicationContext;
 /**
  * Checks Retry, Circuit Breaker and timeouts on the real Feign clients against a local HTTP server
  * that plays service-sinistres and service-polices. The settings below are small versions of
- * config-repo/service-indemnites.properties, so the tests run fast.
+ * config-repo/application.properties, so the tests run fast.
  */
 @SpringBootTest(properties = {
         "spring.kafka.listener.auto-startup=false",
