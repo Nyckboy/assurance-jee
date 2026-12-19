@@ -62,10 +62,13 @@ Les statuts disponibles sont :
 
 | Statut | Description |
 |--------|-------------|
+| `EN_ATTENTE_POLICE` | Saga : police pas encore vérifiée |
+| `EN_ATTENTE_PROVISION` | Saga : police valide, provision pas encore réservée |
 | `DECLARE` | Sinistre déclaré |
 | `EN_EXPERTISE` | Expertise enregistrée |
 | `INDEMNISE` | Indemnisation effectuée |
-| `REFUSE` | Sinistre refusé |
+| `REFUSE` | Sinistre refusé après son expertise |
+| `ANNULE` | Sinistre annulé, ou rejeté par la saga |
 
 Le traitement de l'expertise permet de passer de `DECLARE` à `EN_EXPERTISE`.
 
@@ -85,6 +88,8 @@ URL de base :
 | GET | `/api/claims/{id}` | Détails d'un sinistre |
 | GET | `/api/claims/{id}/details` | Sinistre avec ses expertises et sa police |
 | POST | `/api/claims` | Déclaration d'un sinistre (en-tête `Idempotency-Key` facultatif) |
+| POST | `/api/claims/new` | Déclaration asynchrone (saga) : `202`, voir [`docs/SAGA.md`](../docs/SAGA.md) |
+| POST | `/api/claims/{id}/cancel` | Annulation d'un sinistre non expertisé (`{"motif": "..."}`), libère sa provision |
 | PUT | `/api/claims/{id}` | Correction d'un sinistre `DECLARE` (la police ne change pas) |
 | DELETE | `/api/claims/{id}` | Suppression d'un sinistre `DECLARE` |
 | POST | `/api/claims/{id}/refuse` | Refus d'un sinistre `EN_EXPERTISE` (`{"motif": "..."}`) |

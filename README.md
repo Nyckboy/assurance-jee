@@ -65,6 +65,7 @@ Java 21 · Spring Boot 4 · Spring Cloud (Gateway, Config, Eureka, OpenFeign) ·
 | Claims service | Done: claim CRUD, refusal and expertise API (Feign coverage check), enriched view, idempotent creation, publishes `claim-declared` and `expertise-completed`, consumes `indemnity-paid` |
 | Indemnity service | Done: indemnity CRUD, calculation and payment (claim and coverage checked through Feign), consumes `expertise-completed`, publishes `indemnity-paid` |
 | Kafka broker | Done: native single-node broker started by `scripts/start-kafka.ps1`; full event cycle verified with Mailpit |
+| Saga (TP V8.0) | Done: choreographed claim creation (`POST /api/claims/new`), provision fund, compensation |
 | Docker Compose | Planned |
 
 ## Getting started
@@ -83,6 +84,7 @@ See [docs/LOCAL_DEVELOPMENT.md](docs/LOCAL_DEVELOPMENT.md) for details.
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md): architecture diagram, class diagrams per microservice, remote references, claim sequence
+- [Saga](docs/SAGA.md): asynchronous claim creation, events, states, compensation, tests of TP V8.0
 - [Cahier des charges](docs/CAHIER_DES_CHARGES.md): the project specification (source of truth, in French)
 - [Team workflow](docs/TEAM_WORKFLOW.md): service ownership, Git conventions, definition of done
 - [Local development](docs/LOCAL_DEVELOPMENT.md): running and testing locally

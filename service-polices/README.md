@@ -106,6 +106,10 @@ The tolerance rules are the same as for `claim-declared`. A `claimId` already ap
 
 Kafka's address comes from `spring.kafka.bootstrap-servers` in [`config-repo/service-polices.properties`](../config-repo/service-polices.properties) (override with `KAFKA_BOOTSTRAP_SERVERS`, default `localhost:9092`). Without a running Kafka broker the service still starts and serves its API; it only logs connection warnings. The tests use an embedded Kafka broker and need nothing installed.
 
+## Claim saga
+
+This service also validates the policy of claims created by `POST /api/claims/new` (`sinistre.cree` → `sinistre.police.validee` or `sinistre.police.refusee`), and records and announces the confirmed ones (`sinistre.confirme`). See [the saga documentation](../docs/SAGA.md).
+
 ## Email notifications
 
 The policyholder (`souscripteurEmail` of the policy) receives an email in French:
