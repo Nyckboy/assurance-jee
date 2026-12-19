@@ -3,6 +3,7 @@ package ma.sinistrepro.claims.domain;
 
 import jakarta.persistence.*;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 
 @Entity
@@ -16,8 +17,12 @@ public class ClaimFile {
     @Column(nullable = false)
     private Long policyId;
 
-    @Column(nullable = false)
+    // Null while the saga is waiting for service-polices, which owns the policyholder's email.
+    @Column
     private String souscripteurEmail;
+
+    @Column(nullable = false, updatable = false)
+    private Instant dateDeclaration = Instant.now();
 
     @Column(nullable = false)
     private LocalDate dateSinistre;
@@ -35,7 +40,7 @@ public class ClaimFile {
     @Column(nullable = false)
     private ClaimStatus statut = ClaimStatus.DECLARE;
 
-    // Set only when the claim is refused.
+    // Set when the claim is refused or cancelled.
     @Column(length = 500)
     private String motifRefus;
 
@@ -45,6 +50,10 @@ public class ClaimFile {
 
     @Column(length = 64)
     private String requestFingerprint;
+
+    // Detects a concurrent change, for example an expertise recorded while the claim is being cancelled.
+    @Version
+    private Long version;
 
     public ClaimFile() {
     }
@@ -67,6 +76,10 @@ public class ClaimFile {
 
     public void setSouscripteurEmail(String souscripteurEmail) {
         this.souscripteurEmail = souscripteurEmail;
+    }
+
+    public Instant getDateDeclaration() {
+        return dateDeclaration;
     }
 
     public LocalDate getDateSinistre() {

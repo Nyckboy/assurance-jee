@@ -97,6 +97,12 @@ public class PolicyServiceImpl implements PolicyService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public boolean policyExists(Long policyId) {
+        return policyRepository.existsById(policyId);
+    }
+
+    @Override
     public PolicyResponse updatePolicy(Long policyId, PolicyRequest request) {
         Policy policy = findPolicyEntity(policyId);
         policy.update(request.souscripteurEmail(), request.typeCouverture(), request.montantCouvert(), request.prime(),
