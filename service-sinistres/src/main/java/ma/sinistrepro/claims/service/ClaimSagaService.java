@@ -12,6 +12,8 @@ import ma.sinistrepro.claims.domain.ClaimFile;
 import ma.sinistrepro.claims.domain.ClaimStatus;
 import ma.sinistrepro.claims.event.SagaMessage;
 import ma.sinistrepro.claims.exception.IdempotencyKeyReusedException;
+import ma.sinistrepro.claims.exception.InvalidClaimStatusException;
+import ma.sinistrepro.claims.exception.ResourceNotFoundException;
 import ma.sinistrepro.claims.repository.ClaimFileRepository;
 import ma.sinistrepro.contratevent.commun.EnvelopeEvenement;
 import ma.sinistrepro.contratevent.indemnite.SinistreProvisionRefuseeEvent;
@@ -41,6 +43,7 @@ public class ClaimSagaService {
     private static final Logger LOGGER = LoggerFactory.getLogger(ClaimSagaService.class);
 
     private static final List<ClaimStatus> WAITING = List.of(EN_ATTENTE_POLICE, EN_ATTENTE_PROVISION);
+    private static final List<ClaimStatus> CANCELLABLE = List.of(EN_ATTENTE_PROVISION, DECLARE);
 
     private final ClaimFileRepository claimFileRepository;
     private final ClaimPayloadMapper payloadMapper;
@@ -105,6 +108,30 @@ public class ClaimSagaService {
 
     public void onProvisionRefused(SinistreProvisionRefuseeEvent event) {
         cancel(SinistreProvisionRefuseeEvent.TOPIC, event, WAITING, event.motif());
+    }
+
+    /**
+     * Cancels a confirmed claim at the caller's request. This service only announces the fact:
+     * service-indemnites owns the provision and gives it back when it receives sinistre.annule.
+     */
+    public ClaimFile cancelClaim(Long id, String motif) {
+        ClaimFile claim = claimFileRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Claim not found: " + id));
+        ClaimStatus current = claim.getStatut();
+        SinistreAnnuleEvent event = SinistreAnnuleEvent.racine(payloadMapper.correlationId(claim),
+                payloadMapper.toPayload(claim).avecStatut(ClaimStatus.ANNULE.name()), motif);
+        if (claimFileRepository.cancel(id, CANCELLABLE, motif) == 0) {
+            throw new InvalidClaimStatusException("Claim " + id + " is " + current
+                    + ": only a claim in status EN_ATTENTE_PROVISION or DECLARE can be cancelled");
+        }
+        publish(SinistreAnnuleEvent.TOPIC, event);
+        return claimFileRepository.findById(id).orElseThrow();
+    }
+
+    /** sinistre.annule received: applies it without publishing anything, otherwise it would feed itself. */
+    public void onCancelled(SinistreAnnuleEvent event) {
+        int changed = claimFileRepository.cancel(event.sinistre().id(), CANCELLABLE, event.motif());
+        report(changed, SinistreAnnuleEvent.TOPIC, event, ClaimStatus.ANNULE);
     }
 
     private void cancel(String topic, EnvelopeEvenement event, List<ClaimStatus> expected, String motif) {

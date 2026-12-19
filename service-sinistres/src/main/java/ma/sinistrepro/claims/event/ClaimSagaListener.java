@@ -5,11 +5,12 @@ import ma.sinistrepro.contratevent.indemnite.SinistreProvisionRefuseeEvent;
 import ma.sinistrepro.contratevent.indemnite.SinistreProvisionReserveeEvent;
 import ma.sinistrepro.contratevent.police.SinistrePoliceRefuseeEvent;
 import ma.sinistrepro.contratevent.police.SinistrePoliceValideeEvent;
+import ma.sinistrepro.contratevent.sinistre.SinistreAnnuleEvent;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
-// Facts published by the other services. Failures follow KafkaFailurePolicy.
+// Facts published by the other services, and the cancellations. Failures follow KafkaFailurePolicy.
 @Component
 public class ClaimSagaListener {
 
@@ -36,6 +37,11 @@ public class ClaimSagaListener {
     @KafkaListener(topics = SinistreProvisionReserveeEvent.TOPIC, groupId = GROUP)
     public void onProvisionReserved(String message) {
         sagaService.onProvisionReserved(jsonMapper.readValue(message, SinistreProvisionReserveeEvent.class));
+    }
+
+    @KafkaListener(topics = SinistreAnnuleEvent.TOPIC, groupId = GROUP)
+    public void onCancelled(String message) {
+        sagaService.onCancelled(jsonMapper.readValue(message, SinistreAnnuleEvent.class));
     }
 
     @KafkaListener(topics = SinistreProvisionRefuseeEvent.TOPIC, groupId = GROUP)

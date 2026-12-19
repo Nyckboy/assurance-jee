@@ -2,6 +2,7 @@ package ma.sinistrepro.indemnities.exception;
 
 import feign.FeignException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -65,6 +66,16 @@ public class GlobalExceptionHandler {
         return buildResponse(
                 HttpStatus.CONFLICT,
                 "Une indemnité existe déjà pour ce sinistre ou les données violent une contrainte."
+        );
+    }
+
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    public ResponseEntity<Map<String, Object>> handleConcurrentChange(
+            OptimisticLockingFailureException exception) {
+
+        return buildResponse(
+                HttpStatus.CONFLICT,
+                "L'indemnité vient d'être modifiée par une autre opération. Relisez-la puis réessayez."
         );
     }
 

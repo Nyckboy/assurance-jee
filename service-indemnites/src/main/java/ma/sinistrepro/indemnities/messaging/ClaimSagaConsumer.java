@@ -1,6 +1,7 @@
 package ma.sinistrepro.indemnities.messaging;
 
 import ma.sinistrepro.contratevent.police.SinistrePoliceValideeEvent;
+import ma.sinistrepro.contratevent.sinistre.SinistreAnnuleEvent;
 import ma.sinistrepro.indemnities.service.ProvisionService;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
@@ -23,5 +24,10 @@ public class ClaimSagaConsumer {
     @KafkaListener(topics = SinistrePoliceValideeEvent.TOPIC, groupId = GROUP)
     public void onPoliceValidee(String message) {
         provisionService.reserver(jsonMapper.readValue(message, SinistrePoliceValideeEvent.class));
+    }
+
+    @KafkaListener(topics = SinistreAnnuleEvent.TOPIC, groupId = GROUP)
+    public void onSinistreAnnule(String message) {
+        provisionService.liberer(jsonMapper.readValue(message, SinistreAnnuleEvent.class));
     }
 }

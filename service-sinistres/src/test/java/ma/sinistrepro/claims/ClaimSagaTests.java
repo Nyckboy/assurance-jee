@@ -17,6 +17,7 @@ import ma.sinistrepro.contratevent.indemnite.SinistreProvisionRefuseeEvent;
 import ma.sinistrepro.contratevent.indemnite.SinistreProvisionReserveeEvent;
 import ma.sinistrepro.contratevent.police.SinistrePoliceRefuseeEvent;
 import ma.sinistrepro.contratevent.police.SinistrePoliceValideeEvent;
+import ma.sinistrepro.contratevent.sinistre.SinistreAnnuleEvent;
 import ma.sinistrepro.contratevent.sinistre.SinistreCreeEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.http.MediaType;
@@ -160,6 +161,76 @@ class ClaimSagaTests {
 
         awaitStatus(id, ClaimStatus.ANNULE);
         assertThat(nextEvent("sinistre.annule", id).get("sinistre").get("statut").asString()).isEqualTo("ANNULE");
+    }
+
+    @Test
+    void confirmedClaimCanBeCancelledByTheCallerOnce() throws Exception {
+        Long id = confirmedClaim();
+
+        cancel(id).andExpect(status().isOk()).andExpect(jsonPath("$.statut").value("ANNULE"));
+
+        JsonNode event = nextEvent("sinistre.annule", id);
+        assertThat(event.get("causationId").isNull()).as("a request, not a message, caused it").isTrue();
+        cancel(id).andExpect(status().isConflict());
+    }
+
+    @Test
+    void cancellationReadFromKafkaIsAppliedWithoutBeingPublishedAgain() throws Exception {
+        Long id = confirmedClaim();
+        SinistrePayload payload = new SinistrePayload(id, 3L, null, null, null, "COLLISION", BigDecimal.TEN,
+                null, null, null, "ANNULE");
+
+        send(SinistreAnnuleEvent.TOPIC, id, SinistreAnnuleEvent.racine("manual", payload, "Doublon"));
+
+        awaitStatus(id, ClaimStatus.ANNULE);
+        Thread.sleep(1500);
+        assertThat(countEvents("sinistre.annule", id)).isEqualTo(1);
+    }
+
+    @Test
+    void refusalAfterTheExpertiseIsAnnounced() throws Exception {
+        Long id = confirmedClaim();
+        mockMvc.perform(post("/api/claims/" + id + "/expertises").contentType(MediaType.APPLICATION_JSON).content("""
+                {"expertNom":"Expert A","date":"2026-11-05","montantEstime":4000.00,"avis":"Choc avant"}
+                """)).andExpect(status().isCreated());
+        cancel(id).andExpect(status().isConflict());
+
+        mockMvc.perform(post("/api/claims/" + id + "/refuse").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"motif\":\"Dommage exclu\"}")).andExpect(status().isOk());
+
+        assertThat(nextEvent("sinistre.annule", id).get("sinistre").get("statut").asString()).isEqualTo("REFUSE");
+        Thread.sleep(1500);
+        assertThat(claims.findById(id).orElseThrow().getStatut()).isEqualTo(ClaimStatus.REFUSE);
+    }
+
+    private Long confirmedClaim() throws Exception {
+        SinistreCreeEvent created = startedClaim();
+        Long id = created.sinistre().id();
+        send(SinistreProvisionReserveeEvent.TOPIC, id, reserved(validated(created)));
+        awaitStatus(id, ClaimStatus.DECLARE);
+        return id;
+    }
+
+    private ResultActions cancel(Long id) throws Exception {
+        return mockMvc.perform(post("/api/claims/" + id + "/cancel").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"motif\":\"Doublon\"}"));
+    }
+
+    private int countEvents(String topic, long claimId) {
+        Map<String, Object> properties = KafkaTestUtils.consumerProps(broker, "count-" + UUID.randomUUID(), false);
+        properties.put("auto.offset.reset", "earliest");
+        int count = 0;
+        try (KafkaConsumer<String, String> consumer =
+                     new KafkaConsumer<>(properties, new StringDeserializer(), new StringDeserializer())) {
+            consumer.subscribe(List.of(topic));
+            long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+            while (System.nanoTime() < deadline) {
+                for (ConsumerRecord<String, String> message : consumer.poll(Duration.ofMillis(300))) {
+                    count += message.key().equals(String.valueOf(claimId)) ? 1 : 0;
+                }
+            }
+        }
+        return count;
     }
 
     private SinistreCreeEvent startedClaim() throws Exception {

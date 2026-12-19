@@ -5,6 +5,7 @@ import ma.sinistrepro.contratevent.commun.SinistrePayload;
 import ma.sinistrepro.contratevent.indemnite.SinistreProvisionRefuseeEvent;
 import ma.sinistrepro.contratevent.indemnite.SinistreProvisionReserveeEvent;
 import ma.sinistrepro.contratevent.police.SinistrePoliceValideeEvent;
+import ma.sinistrepro.contratevent.sinistre.SinistreAnnuleEvent;
 import ma.sinistrepro.indemnities.dto.ProvisionFundResponse;
 import ma.sinistrepro.indemnities.dto.ProvisionResponse;
 import ma.sinistrepro.indemnities.entity.Provision;
@@ -12,6 +13,7 @@ import ma.sinistrepro.indemnities.entity.ProvisionFund;
 import ma.sinistrepro.indemnities.enums.ProvisionStatus;
 import ma.sinistrepro.indemnities.exception.ResourceNotFoundException;
 import ma.sinistrepro.indemnities.messaging.SagaMessage;
+import ma.sinistrepro.indemnities.repository.IndemnityRepository;
 import ma.sinistrepro.indemnities.repository.ProvisionFundRepository;
 import ma.sinistrepro.indemnities.repository.ProvisionRepository;
 import org.slf4j.Logger;
@@ -27,6 +29,7 @@ import java.util.List;
 /**
  * Côté indemnités de la saga : réserve une provision par sinistre dans un fonds.
  * Vérification, débit et insertion de la provision sont dans une seule transaction.
+ * Seul propriétaire du fonds, il est aussi le seul à pouvoir rendre une provision.
  */
 @Service
 @Transactional
@@ -36,6 +39,7 @@ public class ProvisionService {
 
     private final ProvisionRepository provisionRepository;
     private final ProvisionFundRepository fundRepository;
+    private final IndemnityRepository indemnityRepository;
     private final IndemnityCalculator indemnityCalculator;
     private final ApplicationEventPublisher eventPublisher;
     private final BigDecimal montantInitial;
@@ -43,11 +47,13 @@ public class ProvisionService {
     public ProvisionService(
             ProvisionRepository provisionRepository,
             ProvisionFundRepository fundRepository,
+            IndemnityRepository indemnityRepository,
             IndemnityCalculator indemnityCalculator,
             ApplicationEventPublisher eventPublisher,
             @Value("${indemnites.provision-fund.initial-amount:100000.00}") BigDecimal montantInitial) {
         this.provisionRepository = provisionRepository;
         this.fundRepository = fundRepository;
+        this.indemnityRepository = indemnityRepository;
         this.indemnityCalculator = indemnityCalculator;
         this.eventPublisher = eventPublisher;
         this.montantInitial = montantInitial;
@@ -89,6 +95,40 @@ public class ProvisionService {
         log.info("Sinistre {} : provision de {} réservée", sinistre.id(), montant.toPlainString());
         eventPublisher.publishEvent(new SagaMessage(SinistreProvisionReserveeEvent.TOPIC,
                 SinistreProvisionReserveeEvent.depuis(event, sinistre.avecProvision(montant), provision.getId())));
+    }
+
+    /**
+     * Compensation : le sinistre est annulé ou refusé. Rend le montant au fonds et annule l'indemnité non payée.
+     * Idempotent : seule une provision ACQUISE est recréditée.
+     */
+    public void liberer(SinistreAnnuleEvent event) {
+        Long claimId = event.sinistre().id();
+        Provision provision = provisionRepository.findByClaimId(claimId).orElse(null);
+
+        if (provision == null) {
+            // Kafka ne garantit pas l'ordre entre deux topics : sinistre.police.validee peut arriver après.
+            // Cette provision vide, déjà libérée, l'empêchera de réserver de l'argent pour un sinistre annulé.
+            provisionRepository.saveAndFlush(new Provision(claimId, BigDecimal.ZERO, ProvisionStatus.LIBEREE));
+        } else if (provisionRepository.terminer(claimId, ProvisionStatus.LIBEREE) == 1) {
+            fundRepository.crediter(provision.getMontant());
+            log.info("Sinistre {} : provision de {} libérée ({})", claimId,
+                    provision.getMontant().toPlainString(), event.motif());
+        } else {
+            log.info("Sinistre {} : provision déjà {}, rien à libérer", claimId, provision.getStatut());
+        }
+
+        if (indemnityRepository.annulerNonPayee(claimId) == 1) {
+            log.info("Sinistre {} : indemnité annulée", claimId);
+        }
+    }
+
+    /** L'indemnité est payée : la provision est consommée, et l'écart avec le montant payé est régularisé. */
+    public void consommer(Long claimId, BigDecimal montantPaye) {
+        provisionRepository.findByClaimId(claimId).ifPresent(provision -> {
+            if (provisionRepository.terminer(claimId, ProvisionStatus.CONSOMMEE) == 1) {
+                fundRepository.crediter(provision.getMontant().subtract(montantPaye));
+            }
+        });
     }
 
     @Transactional(readOnly = true)

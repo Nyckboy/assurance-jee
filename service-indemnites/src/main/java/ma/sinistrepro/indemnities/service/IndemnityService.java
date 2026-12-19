@@ -43,6 +43,7 @@ public class IndemnityService {
     private final IndemnityCalculator indemnityCalculator;
     private final OutboxRepository outboxRepository;
     private final ObjectMapper objectMapper;
+    private final ProvisionService provisionService;
 
     // Constructeur conservé pour les tests unitaires existants.
     public IndemnityService(
@@ -56,6 +57,7 @@ public class IndemnityService {
                 policyServiceClient,
                 indemnityCalculator,
                 null,
+                null,
                 null
         );
     }
@@ -67,7 +69,8 @@ public class IndemnityService {
             PolicyServiceClient policyServiceClient,
             IndemnityCalculator indemnityCalculator,
             OutboxRepository outboxRepository,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            ProvisionService provisionService) {
 
         this.indemnityRepository = indemnityRepository;
         this.claimServiceClient = claimServiceClient;
@@ -75,6 +78,7 @@ public class IndemnityService {
         this.indemnityCalculator = indemnityCalculator;
         this.outboxRepository = outboxRepository;
         this.objectMapper = objectMapper;
+        this.provisionService = provisionService;
     }
 
     public void handleExpertiseCompleted(Long claimId) {
@@ -259,6 +263,8 @@ public class IndemnityService {
                     exception
             );
         }
+
+        provisionService.consommer(saved.getClaimId(), saved.getMontantCalcule());
 
         return toResponse(saved);
     }

@@ -9,7 +9,11 @@ import java.time.LocalDate;
 import ma.sinistrepro.contratevent.commun.SinistrePayload;
 import ma.sinistrepro.contratevent.police.SinistrePoliceValideeEvent;
 import ma.sinistrepro.contratevent.sinistre.SinistreCreeEvent;
+import ma.sinistrepro.contratevent.sinistre.SinistreAnnuleEvent;
+import ma.sinistrepro.indemnities.entity.Indemnity;
+import ma.sinistrepro.indemnities.enums.IndemnityStatus;
 import ma.sinistrepro.indemnities.enums.ProvisionStatus;
+import ma.sinistrepro.indemnities.repository.IndemnityRepository;
 import ma.sinistrepro.indemnities.repository.ProvisionRepository;
 import ma.sinistrepro.indemnities.service.ProvisionService;
 import java.time.Duration;
@@ -56,6 +60,9 @@ class ClaimSagaTests {
     @Autowired
     private ProvisionRepository provisions;
 
+    @Autowired
+    private IndemnityRepository indemnities;
+
     @Test
     void provisionIsReservedOnceEvenWhenTheMessageIsReplayed() throws Exception {
         BigDecimal before = available();
@@ -81,6 +88,71 @@ class ClaimSagaTests {
         assertThat(nextEvent("sinistre.provision.refusee", 202).get("motif").asString()).contains("insuffisant");
         assertThat(available()).isEqualByComparingTo(before);
         assertThat(provisions.existsByClaimId(202L)).isFalse();
+    }
+
+    @Test
+    void cancelledClaimGivesItsProvisionBackOnceAndCancelsItsIndemnity() throws Exception {
+        BigDecimal before = available();
+        SinistrePoliceValideeEvent validated = validated(203, "4200.00");
+        send(SinistrePoliceValideeEvent.TOPIC, 203, validated);
+        awaitProvision(203, ProvisionStatus.ACQUISE);
+        saveIndemnity(203, IndemnityStatus.CALCULEE);
+
+        SinistreAnnuleEvent cancelled = SinistreAnnuleEvent.depuis(validated, validated.sinistre(), "Doublon");
+        send(SinistreAnnuleEvent.TOPIC, 203, cancelled);
+        send(SinistreAnnuleEvent.TOPIC, 203, cancelled);
+
+        awaitProvision(203, ProvisionStatus.LIBEREE);
+        Thread.sleep(1500);
+        assertThat(available()).as("credited once").isEqualByComparingTo(before);
+        assertThat(indemnities.findByClaimId(203L).orElseThrow().getStatut()).isEqualTo(IndemnityStatus.ANNULEE);
+    }
+
+    @Test
+    void cancellationReceivedBeforeTheReservationBlocksNoMoney() throws Exception {
+        BigDecimal before = available();
+        SinistrePoliceValideeEvent validated = validated(204, "4200.00");
+        send(SinistreAnnuleEvent.TOPIC, 204,
+                SinistreAnnuleEvent.depuis(validated, validated.sinistre(), "Doublon"));
+        awaitProvision(204, ProvisionStatus.LIBEREE);
+
+        send(SinistrePoliceValideeEvent.TOPIC, 204, validated);
+        Thread.sleep(2000);
+        assertThat(available()).isEqualByComparingTo(before);
+        assertThat(provisions.findByClaimId(204L).orElseThrow().getStatut()).isEqualTo(ProvisionStatus.LIBEREE);
+    }
+
+    @Test
+    void paidClaimConsumesItsProvisionAndCannotBeReleased() throws Exception {
+        BigDecimal before = available();
+        SinistrePoliceValideeEvent validated = validated(205, "4200.00");
+        send(SinistrePoliceValideeEvent.TOPIC, 205, validated);
+        awaitProvision(205, ProvisionStatus.ACQUISE);
+        saveIndemnity(205, IndemnityStatus.PAYEE);
+
+        // 3700.00 were set aside, 3500.00 are paid: 200.00 go back to the fund.
+        provisionService.consommer(205L, new BigDecimal("3500.00"));
+        send(SinistreAnnuleEvent.TOPIC, 205,
+                SinistreAnnuleEvent.depuis(validated, validated.sinistre(), "Trop tard"));
+        Thread.sleep(2000);
+
+        assertThat(available()).isEqualByComparingTo(before.subtract(new BigDecimal("3500.00")));
+        assertThat(provisions.findByClaimId(205L).orElseThrow().getStatut()).isEqualTo(ProvisionStatus.CONSOMMEE);
+        assertThat(indemnities.findByClaimId(205L).orElseThrow().getStatut()).isEqualTo(IndemnityStatus.PAYEE);
+    }
+
+    private void awaitProvision(long claimId, ProvisionStatus expected) {
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> assertThat(provisions.findByClaimId(claimId))
+                .hasValueSatisfying(provision -> assertThat(provision.getStatut()).isEqualTo(expected)));
+    }
+
+    private void saveIndemnity(long claimId, IndemnityStatus status) {
+        Indemnity indemnity = new Indemnity();
+        indemnity.setClaimId(claimId);
+        indemnity.setMontantCalcule(new BigDecimal("3500.00"));
+        indemnity.setFranchiseAppliquee(new BigDecimal("500.00"));
+        indemnity.setStatut(status);
+        indemnities.save(indemnity);
     }
 
     private BigDecimal available() {

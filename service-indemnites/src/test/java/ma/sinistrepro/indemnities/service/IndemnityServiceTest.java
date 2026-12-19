@@ -415,7 +415,8 @@ class IndemnityServiceTest {
         calculated.setStatut(IndemnityStatus.CALCULEE);
         OutboxRepository outbox = mock(OutboxRepository.class);
         IndemnityService service = new IndemnityService(indemnityRepository, claimServiceClient,
-                policyServiceClient, indemnityCalculator, outbox, new ObjectMapper());
+                policyServiceClient, indemnityCalculator, outbox, new ObjectMapper(),
+                mock(ProvisionService.class));
         when(indemnityRepository.findById(1L)).thenReturn(Optional.of(calculated));
         when(claimServiceClient.getClaimById(10L)).thenReturn(claimWithStatus("REFUSE"));
 
