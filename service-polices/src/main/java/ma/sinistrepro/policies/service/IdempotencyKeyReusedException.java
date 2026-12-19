@@ -1,0 +1,9 @@
+package ma.sinistrepro.policies.service;
+
+// The Idempotency-Key was already used to create a policy with different data.
+public class IdempotencyKeyReusedException extends RuntimeException {
+
+    public IdempotencyKeyReusedException() {
+        super("This Idempotency-Key was already used with a different request");
+    }
+}

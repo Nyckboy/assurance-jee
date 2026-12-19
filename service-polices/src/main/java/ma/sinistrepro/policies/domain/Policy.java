@@ -43,6 +43,13 @@ public class Policy {
     @Column(nullable = false)
     private PolicyStatus statut;
 
+    // Idempotent creation: the caller's Idempotency-Key and a fingerprint of the request it came with.
+    @Column(unique = true, length = 100)
+    private String idempotencyKey;
+
+    @Column(length = 64)
+    private String requestFingerprint;
+
     @OneToMany(mappedBy = "policy", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<Guarantee> guarantees = new ArrayList<>();
 
@@ -85,6 +92,15 @@ public class Policy {
 
     public PolicyStatus getStatut() {
         return statut;
+    }
+
+    public String getRequestFingerprint() {
+        return requestFingerprint;
+    }
+
+    public void identifyRequest(String idempotencyKey, String requestFingerprint) {
+        this.idempotencyKey = idempotencyKey;
+        this.requestFingerprint = requestFingerprint;
     }
 
     public List<Guarantee> getGuarantees() {

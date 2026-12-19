@@ -59,9 +59,29 @@ public class PolicyServiceImpl implements PolicyService {
 
     @Override
     public PolicyResponse createPolicy(PolicyRequest request) {
+        return createPolicy(request, null).policy();
+    }
+
+    @Override
+    public PolicyCreation createPolicy(PolicyRequest request, String idempotencyKey) {
+        String key = Idempotency.normalizeKey(idempotencyKey);
+        String fingerprint = key == null ? null : Idempotency.fingerprint(request.souscripteurEmail(),
+                request.typeCouverture(), request.montantCouvert(), request.prime(), request.dateEffet(),
+                request.statut());
+        if (key != null) {
+            Policy existing = policyRepository.findByIdempotencyKey(key).orElse(null);
+            if (existing != null) {
+                if (!fingerprint.equals(existing.getRequestFingerprint())) {
+                    throw new IdempotencyKeyReusedException();
+                }
+                return new PolicyCreation(toPolicyResponse(existing), false);
+            }
+        }
+
         Policy policy = new Policy(request.souscripteurEmail(), request.typeCouverture(), request.montantCouvert(),
                 request.prime(), request.dateEffet(), request.statut());
-        return toPolicyResponse(policyRepository.save(policy));
+        policy.identifyRequest(key, fingerprint);
+        return new PolicyCreation(toPolicyResponse(policyRepository.save(policy)), true);
     }
 
     @Override
@@ -92,6 +112,7 @@ public class PolicyServiceImpl implements PolicyService {
     @Override
     public GuaranteeResponse addGuarantee(Long policyId, GuaranteeRequest request) {
         Policy policy = findPolicyEntity(policyId);
+        requireUniqueLibelle(policyId, request.libelle(), null);
         Guarantee guarantee = new Guarantee(request.libelle(), request.plafond(), request.franchise());
         policy.addGuarantee(guarantee);
         // Saving the guarantee itself inserts it now, so the response carries its generated id.
@@ -102,6 +123,7 @@ public class PolicyServiceImpl implements PolicyService {
     @Override
     public GuaranteeResponse updateGuarantee(Long policyId, Long guaranteeId, GuaranteeRequest request) {
         Guarantee guarantee = findGuaranteeEntity(policyId, guaranteeId);
+        requireUniqueLibelle(policyId, request.libelle(), guaranteeId);
         guarantee.update(request.libelle(), request.plafond(), request.franchise());
         return toGuaranteeResponse(guarantee);
     }
@@ -199,6 +221,14 @@ public class PolicyServiceImpl implements PolicyService {
     private Policy findPolicyEntity(Long policyId) {
         return policyRepository.findById(policyId)
                 .orElseThrow(() -> new ResourceNotFoundException("Policy " + policyId + " was not found"));
+    }
+
+    private void requireUniqueLibelle(Long policyId, String libelle, Long updatedGuaranteeId) {
+        guaranteeRepository.findByPolicyIdAndLibelleIgnoreCase(policyId, libelle)
+                .filter(existing -> !existing.getId().equals(updatedGuaranteeId))
+                .ifPresent(existing -> {
+                    throw new DuplicateGuaranteeException(policyId, existing.getLibelle());
+                });
     }
 
     private Guarantee findGuaranteeEntity(Long policyId, Long guaranteeId) {
