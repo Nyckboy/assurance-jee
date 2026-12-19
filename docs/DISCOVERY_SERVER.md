@@ -73,7 +73,7 @@ Feign then resolves the instance through Eureka and load-balances across instanc
 
 ## Startup order
 
-`scripts/start-all.ps1` starts the config server, waits for it, then the discovery server, waits for it, then everything else. A service started before the registry still registers once the registry is up, because Eureka clients retry, but it can take up to about 30 seconds to appear.
+`scripts/start-all.ps1` starts the config server, waits for it, then the discovery server, waits for it, then everything else. A service started before the registry still registers once the registry is up, because Eureka clients retry, but it can take up to about 30 seconds to appear. Once registered, it is seen by the gateway and the other services within about 10 seconds: the registry is refreshed every 5 seconds on both sides instead of 30.
 
 ## Overrides
 

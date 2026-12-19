@@ -10,7 +10,7 @@ From the repository root, run:
 
 The script starts hidden launcher processes for the config server, the discovery server, the gateway, and all three services. It starts the config server first and waits until it is `UP`, because the other applications load their configuration from it (see [the config server documentation](CONFIG_SERVER.md)). It then starts the discovery server and waits for it, because the other applications register with it (see [the discovery server documentation](DISCOVERY_SERVER.md)). It stores their process IDs under `.run/` and writes output logs to `.run/logs/`; both are ignored by Git.
 
-Registered services are listed on the Eureka dashboard at `http://localhost:8761`. A service can take up to about 30 seconds to appear there after it reports `UP`, and the gateway can only route to it once it appears.
+Registered services are listed on the Eureka dashboard at `http://localhost:8761`. The gateway can only route to a service once it has read it from Eureka, a few seconds after the service reports `UP`. `-WaitForHealth` waits for that too: when it prints `Gateway route is ready` for the three services, requests can be sent.
 
 | Application | Port | Health URL |
 | --- | --- | --- |
@@ -77,7 +77,7 @@ Without a broker the applications still start and answer HTTP requests, but no e
 
 3. Start the applications with `.\scripts\start-all.ps1 -WaitForHealth`, in any order relative to Kafka. Topics are created automatically on first use.
 
-To start again from an empty broker, stop Kafka and delete `%USERPROFILE%\tools\kafka-data`. Another broker can be used with `KAFKA_BOOTSTRAP_SERVERS`.
+The script turns off the deletion of old messages (7 days by default): on Windows, Kafka cannot rename files it still has open, and the broker would shut itself down. To start again from an empty broker, stop Kafka and delete `%USERPROFILE%\tools\kafka-data`. Another broker can be used with `KAFKA_BOOTSTRAP_SERVERS`.
 
 ## See the emails (Mailpit)
 
