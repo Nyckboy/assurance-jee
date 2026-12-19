@@ -65,6 +65,27 @@ function Wait-ForHealth($application, [int]$attempts = 30) {
     return $false
 }
 
+# taskkill writes to stderr when a process is already gone; 'Continue' keeps that from hiding the real error.
+function Stop-ProcessTree([int]$processId) {
+    $ErrorActionPreference = 'Continue'
+    & taskkill.exe /PID $processId /T /F 2>$null | Out-Null
+}
+
+# UP is not enough: the gateway also needs to have read the service from Eureka before it can route to it.
+function Wait-ForRoute([string]$url, [int]$attempts = 45) {
+    for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+        try {
+            Invoke-RestMethod -Uri $url -TimeoutSec 5 | Out-Null
+            Write-Host "Gateway route is ready: $url"
+            return
+        }
+        catch {
+            Start-Sleep -Seconds 2
+        }
+    }
+    Write-Warning "The gateway cannot reach $url yet. Check http://localhost:8761 and .run/logs/api-gateway.out.log"
+}
+
 $startedProcesses = @()
 try {
     $startedProcesses += Start-Application $configServer
@@ -85,7 +106,7 @@ try {
 }
 catch {
     foreach ($process in $startedProcesses) {
-        & taskkill.exe /PID $process.ProcessId /T /F 2>$null | Out-Null
+        Stop-ProcessTree $process.ProcessId
     }
     throw
 }
@@ -93,6 +114,9 @@ catch {
 if ($WaitForHealth) {
     foreach ($application in $startedProcesses | Select-Object -Skip 2) {
         Wait-ForHealth $application | Out-Null
+    }
+    foreach ($path in 'policies', 'claims', 'indemnities') {
+        Wait-ForRoute "http://localhost:8080/api/$path"
     }
 }
 
