@@ -87,15 +87,28 @@ function Wait-ForRoute([string]$url, [int]$attempts = 45) {
 }
 
 # The services depend on the contrat-event module, which must be in the local Maven repository first.
-Write-Host 'Building contrat-event...'
-$buildLog = Join-Path $logDirectory 'contrat-event.log'
-$build = Start-Process -FilePath (Join-Path $projectRoot 'service-sinistres/mvnw.cmd') `
-    -ArgumentList '-q', '-f', "`"$(Join-Path $projectRoot 'contrat-event/pom.xml')`"", 'install' `
-    -WorkingDirectory (Join-Path $projectRoot 'service-sinistres') `
-    -WindowStyle Hidden -RedirectStandardOutput $buildLog -PassThru -Wait
-if ($build.ExitCode -ne 0) {
-    throw "Building contrat-event failed. See $buildLog"
+# It is installed only when its sources changed: an open IDE locks the installed jar, which cannot be replaced then.
+function Install-EventContract {
+    $module = Join-Path $projectRoot 'contrat-event'
+    $installedJar = Join-Path $HOME '.m2/repository/ma/sinistrepro/contrat-event/0.0.1-SNAPSHOT/contrat-event-0.0.1-SNAPSHOT.jar'
+    $sources = @(Get-Item -LiteralPath (Join-Path $module 'pom.xml')) +
+        @(Get-ChildItem -LiteralPath (Join-Path $module 'src') -Recurse -File)
+    $lastChange = ($sources | Measure-Object -Property LastWriteTime -Maximum).Maximum
+    if ((Test-Path -LiteralPath $installedJar) -and (Get-Item -LiteralPath $installedJar).LastWriteTime -ge $lastChange) {
+        return
+    }
+
+    Write-Host 'Building contrat-event...'
+    $buildLog = Join-Path $logDirectory 'contrat-event.log'
+    $build = Start-Process -FilePath (Join-Path $projectRoot 'service-sinistres/mvnw.cmd') `
+        -ArgumentList '-q', '-f', "`"$(Join-Path $module 'pom.xml')`"", 'install' `
+        -WorkingDirectory (Join-Path $projectRoot 'service-sinistres') `
+        -WindowStyle Hidden -RedirectStandardOutput $buildLog -PassThru -Wait
+    if ($build.ExitCode -ne 0) {
+        throw "Building contrat-event failed. If the jar could not be replaced, close the IDE that uses it and retry. See $buildLog"
+    }
 }
+Install-EventContract
 
 $startedProcesses = @()
 try {
