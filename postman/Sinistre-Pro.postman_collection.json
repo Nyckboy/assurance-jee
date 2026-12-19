@@ -134,6 +134,10 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{policyKey}}"
               }
             ],
             "url": "{{baseUrl}}/api/policies",
@@ -151,7 +155,9 @@
                   "// Chaque exécution utilise un assuré différent (email unique), pour pouvoir rejouer la collection.",
                   "const runId = Date.now();",
                   "pm.collectionVariables.set('runId', runId);",
-                  "pm.collectionVariables.set('runEmail', `assure.${runId}@example.com`);"
+                  "pm.collectionVariables.set('runEmail', `assure.${runId}@example.com`);",
+                  "// Une clé d'idempotence par création : la même clé est renvoyée par la requête suivante.",
+                  "pm.collectionVariables.set('policyKey', pm.variables.replaceIn('{{$guid}}'));"
                 ]
               }
             },
@@ -170,6 +176,76 @@
                   "});",
                   "pm.test('En-tête Location', () => pm.response.to.have.header('Location'));",
                   "pm.collectionVariables.set('policyId', policy.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Idempotence : même requête renvoyée (200, même police)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{policyKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/policies",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"souscripteurEmail\": \"{{runEmail}}\",\n  \"typeCouverture\": \"AUTO\",\n  \"montantCouvert\": 50000.0,\n  \"prime\": 600.0,\n  \"dateEffet\": \"2026-01-01\",\n  \"statut\": \"ACTIVE\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Aucune nouvelle police', () => pm.expect(pm.response.json().id).to.eql(Number(pm.collectionVariables.get('policyId'))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Idempotence : même clé, autre contenu (422)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{policyKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/policies",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"souscripteurEmail\": \"{{runEmail}}\",\n  \"typeCouverture\": \"AUTO\",\n  \"montantCouvert\": 50000.0,\n  \"prime\": 999.0,\n  \"dateEffet\": \"2026-01-01\",\n  \"statut\": \"ACTIVE\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 422', () => pm.response.to.have.status(422));",
+                  "pm.test('Erreur au format commun', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.status).to.eql(422);",
+                  "    pm.expect(body.message).to.include(\"Idempotency-Key\");",
+                  "});"
                 ]
               }
             }
@@ -301,6 +377,39 @@
                   "const guarantee = pm.response.json();",
                   "pm.test('Garantie créée', () => pm.expect(guarantee.libelle).to.eql('COLLISION'));",
                   "pm.collectionVariables.set('guaranteeId', guarantee.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Garantie en double refusée (409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/policies/{{policyId}}/guarantees",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"libelle\": \"COLLISION\",\n  \"plafond\": 15000.0,\n  \"franchise\": 500.0\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 409', () => pm.response.to.have.status(409));",
+                  "pm.test('Erreur au format commun', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.status).to.eql(409);",
+                  "    pm.expect(body.message).to.include(\"already has a guarantee\");",
+                  "});"
                 ]
               }
             }
@@ -544,6 +653,10 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{claimKey}}"
               }
             ],
             "url": "{{baseUrl}}/api/claims",
@@ -554,6 +667,16 @@
             "description": "Feign → GET /api/policies/{policyId}/coverage. Couvert : le sinistre est créé en DECLARE."
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Une clé d'idempotence par création : la même clé est renvoyée par la requête suivante.",
+                  "pm.collectionVariables.set('claimKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -566,6 +689,76 @@
                   "    pm.expect(claim.montantRetenu).to.be.null;",
                   "});",
                   "pm.collectionVariables.set('claimId', claim.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Idempotence : même déclaration renvoyée (200, même sinistre)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{claimKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/claims",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyId\": {{claimsPolicyId}},\n  \"souscripteurEmail\": \"{{runEmail}}\",\n  \"dateSinistre\": \"2026-11-20\",\n  \"type\": \"COLLISION\",\n  \"montantDeclare\": 4200.0\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Aucun nouveau sinistre', () => pm.expect(pm.response.json().id).to.eql(Number(pm.collectionVariables.get('claimId'))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Idempotence : même clé, autre contenu (422)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{claimKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/claims",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyId\": {{claimsPolicyId}},\n  \"souscripteurEmail\": \"{{runEmail}}\",\n  \"dateSinistre\": \"2026-11-20\",\n  \"type\": \"COLLISION\",\n  \"montantDeclare\": 9000.0\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 422', () => pm.response.to.have.status(422));",
+                  "pm.test('Erreur au format commun', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.status).to.eql(422);",
+                  "    pm.expect(body.message).to.include(\"Idempotency-Key\");",
+                  "});"
                 ]
               }
             }
@@ -740,6 +933,68 @@
           ]
         },
         {
+          "name": "Modifier un sinistre DECLARE",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/claims/{{claimId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyId\": {{claimsPolicyId}},\n  \"souscripteurEmail\": \"{{runEmail}}\",\n  \"dateSinistre\": \"2026-11-20\",\n  \"type\": \"COLLISION\",\n  \"montantDeclare\": 4500.0\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Montant modifié', () => pm.expect(pm.response.json().montantDeclare).to.eql(4500.00));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refuser avant l'expertise (409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/claims/{{claimId}}/refuse",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"motif\": \"Dommage exclu du contrat\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 409', () => pm.response.to.have.status(409));",
+                  "pm.test('Erreur au format commun', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.status).to.eql(409);",
+                  "    pm.expect(body.message).to.include(\"EN_EXPERTISE\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Enregistrer une expertise",
           "request": {
             "method": "POST",
@@ -844,6 +1099,167 @@
               }
             }
           ]
+        },
+        {
+          "name": "Modifier un sinistre déjà expertisé (409)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/claims/{{claimId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyId\": {{claimsPolicyId}},\n  \"souscripteurEmail\": \"{{runEmail}}\",\n  \"dateSinistre\": \"2026-11-20\",\n  \"type\": \"COLLISION\",\n  \"montantDeclare\": 4200.0\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 409', () => pm.response.to.have.status(409));",
+                  "pm.test('Erreur au format commun', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.status).to.eql(409);",
+                  "    pm.expect(body.message).to.include(\"EN_EXPERTISE\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refuser le sinistre après l'expertise",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/claims/{{claimId}}/refuse",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"motif\": \"Dommage exclu du contrat\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "pm.test('REFUSE avec le motif', () => {",
+                  "    const claim = pm.response.json();",
+                  "    pm.expect(claim.statut).to.eql('REFUSE');",
+                  "    pm.expect(claim.motifRefus).to.eql('Dommage exclu du contrat');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Un sinistre refusé n'accepte pas d'indemnité (409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/indemnities",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"claimId\": {{claimId}},\n  \"montantCalcule\": 3500.0,\n  \"franchiseAppliquee\": 500.0\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 409', () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Préparer : sinistre à supprimer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/claims",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyId\": {{claimsPolicyId}},\n  \"souscripteurEmail\": \"{{runEmail}}\",\n  \"dateSinistre\": \"2026-11-20\",\n  \"type\": \"COLLISION\",\n  \"montantDeclare\": 4200.0\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('deletedClaimId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Supprimer un sinistre DECLARE",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/claims/{{deletedClaimId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Le sinistre supprimé n'existe plus (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/claims/{{deletedClaimId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -851,6 +1267,104 @@
       "name": "03 - Indemnités (V1 : CRUD, validation)",
       "description": "service-indemnites via la gateway : CRUD d'une indemnité saisie manuellement. Le calcul automatique (Feign vers sinistres et polices) est dans le scénario 04.",
       "item": [
+        {
+          "name": "Préparer : police assurée",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/policies",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"souscripteurEmail\": \"{{runEmail}}\",\n  \"typeCouverture\": \"AUTO\",\n  \"montantCouvert\": 50000.0,\n  \"prime\": 600.0,\n  \"dateEffet\": \"2026-01-01\",\n  \"statut\": \"ACTIVE\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Chaque exécution utilise un assuré différent (email unique), pour pouvoir rejouer la collection.",
+                  "const runId = Date.now();",
+                  "pm.collectionVariables.set('runId', runId);",
+                  "pm.collectionVariables.set('runEmail', `assure.${runId}@example.com`);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('indemnityPolicyId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Préparer : garantie COLLISION",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/policies/{{indemnityPolicyId}}/guarantees",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"libelle\": \"COLLISION\",\n  \"plafond\": 15000.0,\n  \"franchise\": 500.0\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Préparer : sinistre déclaré",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/claims",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyId\": {{indemnityPolicyId}},\n  \"souscripteurEmail\": \"{{runEmail}}\",\n  \"dateSinistre\": \"2026-11-20\",\n  \"type\": \"COLLISION\",\n  \"montantDeclare\": 4200.0\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('indemnityClaimId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
         {
           "name": "Créer une indemnité",
           "request": {
@@ -864,20 +1378,10 @@
             "url": "{{baseUrl}}/api/indemnities",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"claimId\": {{fakeClaimId}},\n  \"montantCalcule\": 3500.0,\n  \"franchiseAppliquee\": 500.0\n}"
+              "raw": "{\n  \"claimId\": {{indemnityClaimId}},\n  \"montantCalcule\": 3500.0,\n  \"franchiseAppliquee\": 500.0\n}"
             }
           },
           "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Identifiant de sinistre propre à cette exécution, pour le CRUD manuel (sans appel aux autres services).",
-                  "pm.collectionVariables.set('fakeClaimId', 900000000 + Math.floor(Math.random() * 99999999));"
-                ]
-              }
-            },
             {
               "listen": "test",
               "script": {
@@ -905,7 +1409,7 @@
             "url": "{{baseUrl}}/api/indemnities",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"claimId\": {{fakeClaimId}},\n  \"montantCalcule\": 3500.0,\n  \"franchiseAppliquee\": 500.0\n}"
+              "raw": "{\n  \"claimId\": {{indemnityClaimId}},\n  \"montantCalcule\": 3500.0,\n  \"franchiseAppliquee\": 500.0\n}"
             }
           },
           "event": [
@@ -915,6 +1419,34 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Statut 409', () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sinistre inexistant (404) : référence distante vérifiée par Feign",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/indemnities",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"claimId\": 999999,\n  \"montantCalcule\": 3500.0,\n  \"franchiseAppliquee\": 500.0\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 404', () => pm.response.to.have.status(404));"
                 ]
               }
             }
@@ -1001,7 +1533,7 @@
             "url": "{{baseUrl}}/api/indemnities/{{indemnityId}}",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"claimId\": {{fakeClaimId}},\n  \"montantCalcule\": 3600.0,\n  \"franchiseAppliquee\": 500.0\n}"
+              "raw": "{\n  \"claimId\": {{indemnityClaimId}},\n  \"montantCalcule\": 3600.0,\n  \"franchiseAppliquee\": 500.0\n}"
             }
           },
           "event": [
@@ -1428,6 +1960,114 @@
           ]
         }
       ]
+    },
+    {
+      "name": "05 - Consultation enrichie : agrégation Feign (V4)",
+      "description": "DTO composés à partir de plusieurs services, lus via OpenFeign. À exécuter après le dossier 04, dont elles réutilisent la police et le sinistre.",
+      "item": [
+        {
+          "name": "Police + sinistres + indemnités",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/policies/{{scenarioPolicyId}}/details"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "const details = pm.response.json();",
+                  "pm.test('Réponse complète', () => pm.expect(details.complet, details.avertissements.join(' | ')).to.be.true);",
+                  "pm.test('Police (service-polices)', () => {",
+                  "    pm.expect(details.police.id).to.eql(Number(pm.collectionVariables.get('scenarioPolicyId')));",
+                  "    pm.expect(details.police.prime).to.eql(660.00);",
+                  "});",
+                  "pm.test('Sinistre (service-sinistres)', () => {",
+                  "    pm.expect(details.sinistres).to.have.lengthOf(1);",
+                  "    pm.expect(details.sinistres[0].id).to.eql(Number(pm.collectionVariables.get('scenarioClaimId')));",
+                  "    pm.expect(details.sinistres[0].statut).to.eql('INDEMNISE');",
+                  "});",
+                  "pm.test('Indemnité (service-indemnites)', () => {",
+                  "    pm.expect(details.sinistres[0].indemnite.statut).to.eql('PAYEE');",
+                  "    pm.expect(details.totalIndemnise).to.eql(3500.00);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sinistre + expertises + police",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/claims/{{scenarioClaimId}}/details"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "const details = pm.response.json();",
+                  "pm.test('Réponse complète', () => pm.expect(details.complet, details.avertissements.join(' | ')).to.be.true);",
+                  "pm.test('Sinistre et expertise (service-sinistres)', () => {",
+                  "    pm.expect(details.sinistre.statut).to.eql('INDEMNISE');",
+                  "    pm.expect(details.expertises).to.have.lengthOf(1);",
+                  "});",
+                  "pm.test('Police et garantie (service-polices)', () => {",
+                  "    pm.expect(details.police.id).to.eql(Number(pm.collectionVariables.get('scenarioPolicyId')));",
+                  "    pm.expect(details.police.guarantees[0].libelle).to.eql('COLLISION');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sinistres d'une police",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/claims?policyId={{scenarioPolicyId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Un seul sinistre', () => pm.expect(pm.response.json()).to.have.lengthOf(1));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Police inexistante (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/policies/999999/details"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
     }
   ],
   "variable": [
@@ -1476,10 +2116,6 @@
       "value": ""
     },
     {
-      "key": "fakeClaimId",
-      "value": ""
-    },
-    {
       "key": "indemnityId",
       "value": ""
     },
@@ -1493,6 +2129,26 @@
     },
     {
       "key": "scenarioIndemnityId",
+      "value": ""
+    },
+    {
+      "key": "policyKey",
+      "value": ""
+    },
+    {
+      "key": "claimKey",
+      "value": ""
+    },
+    {
+      "key": "deletedClaimId",
+      "value": ""
+    },
+    {
+      "key": "indemnityPolicyId",
+      "value": ""
+    },
+    {
+      "key": "indemnityClaimId",
       "value": ""
     }
   ]
