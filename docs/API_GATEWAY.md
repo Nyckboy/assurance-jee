@@ -2,6 +2,14 @@
 
 `api-gateway` is the single public entry point for Sinistre-Pro. It runs on port `8080` and has no database or business logic.
 
+## Web interface
+
+The gateway also serves the web interface at `http://localhost:8080`: plain HTML, CSS and JavaScript in [`api-gateway/src/main/resources/static`](../api-gateway/src/main/resources/static), with nothing to install or build. It only calls the public API (`/api/...`), and the pages come from the same address as the API, so no CORS setting is needed.
+
+The page of a claim shows its path step by step, with the service and the Kafka event of each step. It refreshes itself while the claim is moving, and stays readable when a service is down.
+
+There is no login: like the API, it is open to anyone who can reach the gateway.
+
 ## Routes
 
 | Request received by the gateway | Forwarded to |

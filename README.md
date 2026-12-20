@@ -67,6 +67,7 @@ Java 21 · Spring Boot 4 · Spring Cloud (Gateway, Config, Eureka, OpenFeign) ·
 | Kafka broker | Done: native single-node broker started by `scripts/start-kafka.ps1`; full event cycle verified with Mailpit |
 | Saga (TP V8.0) | Done: choreographed claim creation (`POST /api/claims/new`), provision fund, compensation |
 | Outbox and inbox (TP V8.1) | Done: no event lost when Kafka is down, no effect applied twice, data kept in files |
+| Web interface | Done: `http://localhost:8080`, served by the gateway |
 | Docker Compose | Planned |
 
 ## Getting started
