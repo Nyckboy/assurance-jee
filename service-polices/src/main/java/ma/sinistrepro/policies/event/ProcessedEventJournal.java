@@ -35,7 +35,7 @@ public class ProcessedEventJournal {
             return true;
         }
         if (processedEvents.existsById(eventId)) {
-            LOGGER.info("Event {} already processed (déjà traité): ignored", eventId);
+            LOGGER.info("Event {} already processed (deja traite): ignored", eventId);
             return false;
         }
         // Flushed now: if two copies arrive together, the primary key stops the second one before its effect.
