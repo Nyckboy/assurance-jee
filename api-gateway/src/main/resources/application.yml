@@ -7,3 +7,9 @@ spring:
   # Routes and actuator exposure are served from config-repo/api-gateway.yml.
   config:
     import: optional:configserver:${CONFIG_SERVER_URL:http://localhost:8888}
+  # The web interface (static/) is checked again at each visit, so a new version shows up at once.
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          no-cache: true
