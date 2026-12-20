@@ -87,10 +87,36 @@ function Wait-ForRoute([string]$url, [int]$attempts = 45) {
 }
 
 # The services depend on the contrat-event module, which must be in the local Maven repository first.
-# It is installed only when its sources changed: an open IDE locks the installed jar, which cannot be replaced then.
+# It is installed only when its content changed: an open IDE locks the installed jar, which cannot be replaced then.
+Add-Type -AssemblyName System.IO.Compression
+
+# Name and hash of each compiled class of a jar. Read in shared mode, so a jar open in an IDE can be read too.
+function Get-JarClasses([string]$path) {
+    $stream = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete')
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $jar = New-Object IO.Compression.ZipArchive $stream
+        $lines = foreach ($entry in ($jar.Entries | Where-Object { $_.FullName -like '*.class' } | Sort-Object FullName)) {
+            $content = $entry.Open()
+            try { $entry.FullName + ' ' + [BitConverter]::ToString($sha.ComputeHash($content)) } finally { $content.Dispose() }
+        }
+        return $lines -join "`n"
+    }
+    finally { $stream.Dispose() }
+}
+
+function Invoke-ContractBuild([string]$goal) {
+    $build = Start-Process -FilePath (Join-Path $projectRoot 'service-sinistres/mvnw.cmd') `
+        -ArgumentList '-q', '-f', "`"$(Join-Path $projectRoot 'contrat-event/pom.xml')`"", $goal `
+        -WorkingDirectory (Join-Path $projectRoot 'service-sinistres') `
+        -WindowStyle Hidden -RedirectStandardOutput $contractLog -PassThru -Wait
+    return $build.ExitCode -eq 0
+}
+
 function Install-EventContract {
     $module = Join-Path $projectRoot 'contrat-event'
-    $installedJar = Join-Path $HOME '.m2/repository/ma/sinistrepro/contrat-event/0.0.1-SNAPSHOT/contrat-event-0.0.1-SNAPSHOT.jar'
+    $jarName = 'contrat-event-0.0.1-SNAPSHOT.jar'
+    $installedJar = Join-Path $HOME ".m2/repository/ma/sinistrepro/contrat-event/0.0.1-SNAPSHOT/$jarName"
     $sources = @(Get-Item -LiteralPath (Join-Path $module 'pom.xml')) +
         @(Get-ChildItem -LiteralPath (Join-Path $module 'src') -Recurse -File)
     $lastChange = ($sources | Measure-Object -Property LastWriteTime -Maximum).Maximum
@@ -99,15 +125,17 @@ function Install-EventContract {
     }
 
     Write-Host 'Building contrat-event...'
-    $buildLog = Join-Path $logDirectory 'contrat-event.log'
-    $build = Start-Process -FilePath (Join-Path $projectRoot 'service-sinistres/mvnw.cmd') `
-        -ArgumentList '-q', '-f', "`"$(Join-Path $module 'pom.xml')`"", 'install' `
-        -WorkingDirectory (Join-Path $projectRoot 'service-sinistres') `
-        -WindowStyle Hidden -RedirectStandardOutput $buildLog -PassThru -Wait
-    if ($build.ExitCode -ne 0) {
-        throw "Building contrat-event failed. If the jar could not be replaced, close the IDE that uses it and retry. See $buildLog"
+    if (-not (Invoke-ContractBuild 'package')) { throw "Building contrat-event failed. See $contractLog" }
+    # Switching branches changes the dates of the sources, not always their content.
+    if ((Test-Path -LiteralPath $installedJar) -and
+        (Get-JarClasses $installedJar) -eq (Get-JarClasses (Join-Path $module "target/$jarName"))) {
+        return
+    }
+    if (-not (Invoke-ContractBuild 'install')) {
+        throw "Installing contrat-event failed. If the jar could not be replaced, close the IDE that uses it and retry. See $contractLog"
     }
 }
+$contractLog = Join-Path $logDirectory 'contrat-event.log'
 Install-EventContract
 
 $startedProcesses = @()
