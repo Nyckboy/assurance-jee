@@ -84,8 +84,9 @@ class ExpertiseCompletedKafkaIntegrationTest {
 
             JsonNode json = objectMapper.readTree(record.value());
 
-            assertEquals(1, json.size(),
-                    "The event contract contains only claimId");
+            assertEquals(2, json.size(),
+                    "The event contract contains only eventId and claimId");
+            assertNotNull(UUID.fromString(json.get("eventId").asText()));
 
             assertEquals(claim.getId().longValue(),
                     json.get("claimId").asLong());

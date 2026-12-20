@@ -12,14 +12,13 @@ import ma.sinistrepro.indemnities.entity.Provision;
 import ma.sinistrepro.indemnities.entity.ProvisionFund;
 import ma.sinistrepro.indemnities.enums.ProvisionStatus;
 import ma.sinistrepro.indemnities.exception.ResourceNotFoundException;
-import ma.sinistrepro.indemnities.messaging.SagaMessage;
+import ma.sinistrepro.indemnities.messaging.OutboxPublisher;
 import ma.sinistrepro.indemnities.repository.IndemnityRepository;
 import ma.sinistrepro.indemnities.repository.ProvisionFundRepository;
 import ma.sinistrepro.indemnities.repository.ProvisionRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,7 +40,7 @@ public class ProvisionService {
     private final ProvisionFundRepository fundRepository;
     private final IndemnityRepository indemnityRepository;
     private final IndemnityCalculator indemnityCalculator;
-    private final ApplicationEventPublisher eventPublisher;
+    private final OutboxPublisher outboxPublisher;
     private final BigDecimal montantInitial;
 
     public ProvisionService(
@@ -49,13 +48,13 @@ public class ProvisionService {
             ProvisionFundRepository fundRepository,
             IndemnityRepository indemnityRepository,
             IndemnityCalculator indemnityCalculator,
-            ApplicationEventPublisher eventPublisher,
+            OutboxPublisher outboxPublisher,
             @Value("${indemnites.provision-fund.initial-amount:100000.00}") BigDecimal montantInitial) {
         this.provisionRepository = provisionRepository;
         this.fundRepository = fundRepository;
         this.indemnityRepository = indemnityRepository;
         this.indemnityCalculator = indemnityCalculator;
-        this.eventPublisher = eventPublisher;
+        this.outboxPublisher = outboxPublisher;
         this.montantInitial = montantInitial;
     }
 
@@ -83,8 +82,8 @@ public class ProvisionService {
         if (fundRepository.debiter(montant) == 0) {
             String motif = "Fonds de provision insuffisant pour réserver " + montant.toPlainString();
             log.info("Sinistre {} : {}", sinistre.id(), motif);
-            eventPublisher.publishEvent(new SagaMessage(SinistreProvisionRefuseeEvent.TOPIC,
-                    SinistreProvisionRefuseeEvent.depuis(event, sinistre, motif)));
+            outboxPublisher.publish(SinistreProvisionRefuseeEvent.TOPIC,
+                    SinistreProvisionRefuseeEvent.depuis(event, sinistre, motif));
             return;
         }
 
@@ -93,8 +92,8 @@ public class ProvisionService {
         Provision provision = provisionRepository.saveAndFlush(
                 new Provision(sinistre.id(), montant, ProvisionStatus.ACQUISE));
         log.info("Sinistre {} : provision de {} réservée", sinistre.id(), montant.toPlainString());
-        eventPublisher.publishEvent(new SagaMessage(SinistreProvisionReserveeEvent.TOPIC,
-                SinistreProvisionReserveeEvent.depuis(event, sinistre.avecProvision(montant), provision.getId())));
+        outboxPublisher.publish(SinistreProvisionReserveeEvent.TOPIC,
+                SinistreProvisionReserveeEvent.depuis(event, sinistre.avecProvision(montant), provision.getId()));
     }
 
     /**

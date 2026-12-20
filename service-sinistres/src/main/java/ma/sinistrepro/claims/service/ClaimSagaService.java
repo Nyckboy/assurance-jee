@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.UUID;
 import ma.sinistrepro.claims.domain.ClaimFile;
 import ma.sinistrepro.claims.domain.ClaimStatus;
-import ma.sinistrepro.claims.event.SagaMessage;
+import ma.sinistrepro.claims.event.OutboxPublisher;
 import ma.sinistrepro.claims.exception.IdempotencyKeyReusedException;
 import ma.sinistrepro.claims.exception.InvalidClaimStatusException;
 import ma.sinistrepro.claims.exception.ResourceNotFoundException;
@@ -25,7 +25,6 @@ import ma.sinistrepro.contratevent.sinistre.SinistreConfirmeEvent;
 import ma.sinistrepro.contratevent.sinistre.SinistreCreeEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -47,13 +46,13 @@ public class ClaimSagaService {
 
     private final ClaimFileRepository claimFileRepository;
     private final ClaimPayloadMapper payloadMapper;
-    private final ApplicationEventPublisher eventPublisher;
+    private final OutboxPublisher outboxPublisher;
 
     public ClaimSagaService(ClaimFileRepository claimFileRepository, ClaimPayloadMapper payloadMapper,
-                            ApplicationEventPublisher eventPublisher) {
+                            OutboxPublisher outboxPublisher) {
         this.claimFileRepository = claimFileRepository;
         this.payloadMapper = payloadMapper;
-        this.eventPublisher = eventPublisher;
+        this.outboxPublisher = outboxPublisher;
     }
 
     /** Records the claim and starts the saga. Nothing is verified here: recorded does not mean confirmed. */
@@ -82,7 +81,7 @@ public class ClaimSagaService {
         claim.setRequestFingerprint(fingerprint);
         ClaimFile saved = claimFileRepository.save(claim);
 
-        publish(SinistreCreeEvent.TOPIC, SinistreCreeEvent.racine(payloadMapper.correlationId(saved),
+        outboxPublisher.publish(SinistreCreeEvent.TOPIC, SinistreCreeEvent.racine(payloadMapper.correlationId(saved),
                 payloadMapper.toPayload(saved)));
         return new ClaimCreation(saved, true);
     }
@@ -101,7 +100,7 @@ public class ClaimSagaService {
         int changed = claimFileRepository.advance(event.sinistre().id(), WAITING, DECLARE,
                 event.sinistre().souscripteurEmail());
         if (report(changed, SinistreProvisionReserveeEvent.TOPIC, event, DECLARE)) {
-            publish(SinistreConfirmeEvent.TOPIC,
+            outboxPublisher.publish(SinistreConfirmeEvent.TOPIC,
                     SinistreConfirmeEvent.depuis(event, event.sinistre().avecStatut(DECLARE.name())));
         }
     }
@@ -124,7 +123,7 @@ public class ClaimSagaService {
             throw new InvalidClaimStatusException("Claim " + id + " is " + current
                     + ": only a claim in status EN_ATTENTE_PROVISION or DECLARE can be cancelled");
         }
-        publish(SinistreAnnuleEvent.TOPIC, event);
+        outboxPublisher.publish(SinistreAnnuleEvent.TOPIC, event);
         return claimFileRepository.findById(id).orElseThrow();
     }
 
@@ -137,7 +136,7 @@ public class ClaimSagaService {
     private void cancel(String topic, EnvelopeEvenement event, List<ClaimStatus> expected, String motif) {
         int changed = claimFileRepository.cancel(event.sinistre().id(), expected, motif);
         if (report(changed, topic, event, ClaimStatus.ANNULE)) {
-            publish(SinistreAnnuleEvent.TOPIC, SinistreAnnuleEvent.depuis(event,
+            outboxPublisher.publish(SinistreAnnuleEvent.TOPIC, SinistreAnnuleEvent.depuis(event,
                     event.sinistre().avecStatut(ClaimStatus.ANNULE.name()), motif));
         }
     }
@@ -151,9 +150,5 @@ public class ClaimSagaService {
         }
         LOGGER.info("{}: claim {} is now {}", topic, event.sinistre().id(), target);
         return true;
-    }
-
-    private void publish(String topic, EnvelopeEvenement event) {
-        eventPublisher.publishEvent(new SagaMessage(topic, event));
     }
 }

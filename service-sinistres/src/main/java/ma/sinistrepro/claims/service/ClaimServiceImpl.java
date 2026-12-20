@@ -1,9 +1,9 @@
 package ma.sinistrepro.claims.service;
 
 import java.util.List;
+import java.util.UUID;
 
 import feign.FeignException;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ma.sinistrepro.claims.exception.ClaimNotCoveredException;
@@ -18,7 +18,7 @@ import ma.sinistrepro.claims.client.PolicyClient;
 import ma.sinistrepro.claims.domain.ClaimFile;
 import ma.sinistrepro.claims.domain.ClaimStatus;
 import ma.sinistrepro.claims.event.ClaimDeclaredEvent;
-import ma.sinistrepro.claims.event.SagaMessage;
+import ma.sinistrepro.claims.event.OutboxPublisher;
 import ma.sinistrepro.contratevent.sinistre.SinistreAnnuleEvent;
 import ma.sinistrepro.claims.repository.ClaimFileRepository;
 
@@ -27,17 +27,17 @@ public class ClaimServiceImpl implements ClaimService {
 
     private final ClaimFileRepository claimFileRepository;
     private final PolicyClient policyClient;
-    private final ApplicationEventPublisher eventPublisher;
+    private final OutboxPublisher outboxPublisher;
     private final ClaimPayloadMapper payloadMapper;
 
     public ClaimServiceImpl(
             ClaimFileRepository claimFileRepository,
             PolicyClient policyClient,
-            ApplicationEventPublisher eventPublisher,
+            OutboxPublisher outboxPublisher,
             ClaimPayloadMapper payloadMapper) {
         this.claimFileRepository = claimFileRepository;
         this.policyClient = policyClient;
-        this.eventPublisher = eventPublisher;
+        this.outboxPublisher = outboxPublisher;
         this.payloadMapper = payloadMapper;
     }
 
@@ -102,9 +102,10 @@ public class ClaimServiceImpl implements ClaimService {
 
         ClaimFile saved = claimFileRepository.save(newClaim);
 
-        // Listener publishes only after the surrounding JPA transaction commits.
-        eventPublisher.publishEvent(new ClaimDeclaredEvent(
-                saved.getId(), saved.getPolicyId(), saved.getSouscripteurEmail(),
+        // Written to the outbox in this transaction, sent to Kafka after the commit.
+        UUID eventId = UUID.randomUUID();
+        outboxPublisher.publish(ClaimDeclaredEvent.TOPIC, saved.getId(), eventId, new ClaimDeclaredEvent(
+                eventId, saved.getId(), saved.getPolicyId(), saved.getSouscripteurEmail(),
                 saved.getDateSinistre(), saved.getType(), saved.getMontantDeclare()));
 
         return new ClaimCreation(saved, true);
@@ -150,8 +151,8 @@ public class ClaimServiceImpl implements ClaimService {
 
     // Compensation: service-indemnites releases the provision and cancels the unpaid indemnity of this claim.
     private void announceCancellation(ClaimFile claim, ClaimStatus status, String motif) {
-        eventPublisher.publishEvent(new SagaMessage(SinistreAnnuleEvent.TOPIC, SinistreAnnuleEvent.racine(
-                payloadMapper.correlationId(claim), payloadMapper.toPayload(claim).avecStatut(status.name()), motif)));
+        outboxPublisher.publish(SinistreAnnuleEvent.TOPIC, SinistreAnnuleEvent.racine(
+                payloadMapper.correlationId(claim), payloadMapper.toPayload(claim).avecStatut(status.name()), motif));
     }
 
     private static void requireStatus(ClaimFile claim, ClaimStatus required, String action) {

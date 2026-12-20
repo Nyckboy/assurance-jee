@@ -59,6 +59,7 @@ class IndemnityPaidKafkaIntegrationTest {
         ClaimFile claim = claimFileRepository.save(newClaim());
 
         IndemnityPaidEvent event = new IndemnityPaidEvent(
+                java.util.UUID.randomUUID(),
                 10L,
                 claim.getId(),
                 claim.getPolicyId(),
@@ -106,6 +107,7 @@ class IndemnityPaidKafkaIntegrationTest {
         ClaimFile claim = claimFileRepository.save(newClaim());
 
         IndemnityPaidEvent event = new IndemnityPaidEvent(
+                java.util.UUID.randomUUID(),
                 11L,
                 claim.getId(),
                 999L,

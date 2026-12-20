@@ -66,7 +66,8 @@ class ClaimDeclaredKafkaIntegrationTest {
             assertEquals(saved.getId().toString(), record.key());
 
             JsonNode json = objectMapper.readTree(record.value());
-            assertEquals(6, json.size(), "The validated event has exactly six fields");
+            assertEquals(7, json.size(), "The validated event has exactly seven fields");
+            assertNotNull(UUID.fromString(json.get("eventId").asText()));
             assertEquals(saved.getId().longValue(), json.get("claimId").asLong());
             assertEquals(3L, json.get("policyId").asLong());
             assertEquals("assure@example.com", json.get("souscripteurEmail").asText());

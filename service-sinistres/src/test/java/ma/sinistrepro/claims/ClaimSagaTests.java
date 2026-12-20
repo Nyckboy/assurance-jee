@@ -62,7 +62,7 @@ class ClaimSagaTests {
     private EmbeddedKafkaBroker broker;
 
     @Autowired
-    private KafkaTemplate<String, Object> kafkaTemplate;
+    private KafkaTemplate<String, String> kafkaTemplate;
 
     @Autowired
     private JsonMapper jsonMapper;
@@ -258,7 +258,7 @@ class ClaimSagaTests {
     }
 
     private void send(String topic, Long claimId, Object event) throws Exception {
-        kafkaTemplate.send(topic, claimId.toString(), event).get();
+        kafkaTemplate.send(topic, claimId.toString(), jsonMapper.writeValueAsString(event)).get();
     }
 
     private void awaitStatus(Long claimId, ClaimStatus expected) {

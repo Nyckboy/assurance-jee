@@ -8,6 +8,7 @@ import jakarta.mail.Message;
 import jakarta.mail.internet.MimeMessage;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.UUID;
 import ma.sinistrepro.policies.api.PolicyRequest;
 import ma.sinistrepro.policies.api.PolicyResponse;
 import ma.sinistrepro.policies.domain.PolicyStatus;
@@ -53,7 +54,7 @@ class PolicyholderEmailTests {
     void recordedClaimIsEmailedToThePolicyholder() throws Exception {
         PolicyResponse policy = createPolicy("claim.owner@example.com");
 
-        policyService.recordDeclaredClaim(new ClaimDeclaredEvent(12L, policy.id(), "claim.owner@example.com",
+        policyService.recordDeclaredClaim(new ClaimDeclaredEvent(UUID.randomUUID(), 12L, policy.id(), "claim.owner@example.com",
                 LocalDate.of(2026, 11, 1), "COLLISION", new BigDecimal("4200.00")));
 
         MimeMessage email = singleEmail();
@@ -67,7 +68,7 @@ class PolicyholderEmailTests {
     @Test
     void redeliveredClaimSendsNoSecondEmail() throws Exception {
         PolicyResponse policy = createPolicy("once@example.com");
-        ClaimDeclaredEvent event = new ClaimDeclaredEvent(13L, policy.id(), "once@example.com",
+        ClaimDeclaredEvent event = new ClaimDeclaredEvent(UUID.randomUUID(), 13L, policy.id(), "once@example.com",
                 LocalDate.of(2026, 11, 1), "COLLISION", new BigDecimal("4200.00"));
 
         policyService.recordDeclaredClaim(event);
@@ -82,7 +83,7 @@ class PolicyholderEmailTests {
     void paidIndemnityEmailAnnouncesTheNewPremium() throws Exception {
         PolicyResponse policy = createPolicy("premium.owner@example.com");
 
-        policyService.applyIndemnityPaid(new IndemnityPaidEvent(7L, 21L, policy.id(), new BigDecimal("3700.00"),
+        policyService.applyIndemnityPaid(new IndemnityPaidEvent(UUID.randomUUID(), 7L, 21L, policy.id(), new BigDecimal("3700.00"),
                 LocalDate.of(2026, 11, 22)));
 
         MimeMessage email = singleEmail();
