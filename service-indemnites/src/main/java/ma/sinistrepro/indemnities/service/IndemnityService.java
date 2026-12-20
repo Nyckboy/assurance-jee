@@ -8,6 +8,7 @@ import ma.sinistrepro.indemnities.client.ClaimResponse;
 import ma.sinistrepro.indemnities.client.ClaimServiceClient;
 import ma.sinistrepro.indemnities.client.CoverageResponse;
 import ma.sinistrepro.indemnities.client.PolicyServiceClient;
+import ma.sinistrepro.indemnities.dto.ExpertiseCompletedEvent;
 import ma.sinistrepro.indemnities.dto.IndemnityPaidEvent;
 import ma.sinistrepro.indemnities.dto.IndemnityRequest;
 import ma.sinistrepro.indemnities.dto.IndemnityResponse;
@@ -16,6 +17,7 @@ import ma.sinistrepro.indemnities.enums.IndemnityStatus;
 import ma.sinistrepro.indemnities.exception.ResourceConflictException;
 import ma.sinistrepro.indemnities.exception.ResourceNotFoundException;
 import ma.sinistrepro.indemnities.messaging.OutboxPublisher;
+import ma.sinistrepro.indemnities.messaging.ProcessedEventJournal;
 import ma.sinistrepro.indemnities.repository.IndemnityRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,6 +43,7 @@ public class IndemnityService {
     private final IndemnityCalculator indemnityCalculator;
     private final OutboxPublisher outboxPublisher;
     private final ProvisionService provisionService;
+    private final ProcessedEventJournal processedEvents;
 
     // Constructeur conservé pour les tests unitaires existants.
     public IndemnityService(
@@ -54,6 +57,7 @@ public class IndemnityService {
                 policyServiceClient,
                 indemnityCalculator,
                 null,
+                null,
                 null
         );
     }
@@ -65,7 +69,8 @@ public class IndemnityService {
             PolicyServiceClient policyServiceClient,
             IndemnityCalculator indemnityCalculator,
             OutboxPublisher outboxPublisher,
-            ProvisionService provisionService) {
+            ProvisionService provisionService,
+            ProcessedEventJournal processedEvents) {
 
         this.indemnityRepository = indemnityRepository;
         this.claimServiceClient = claimServiceClient;
@@ -73,6 +78,15 @@ public class IndemnityService {
         this.indemnityCalculator = indemnityCalculator;
         this.outboxPublisher = outboxPublisher;
         this.provisionService = provisionService;
+        this.processedEvents = processedEvents;
+    }
+
+    /** Une seule transaction : garde (processed_event) puis calcul. Si le calcul échoue, la marque est annulée avec lui. */
+    public void handleExpertiseCompleted(ExpertiseCompletedEvent event) {
+        if (!processedEvents.markProcessed(event.eventId())) {
+            return;
+        }
+        handleExpertiseCompleted(event.claimId());
     }
 
     public void handleExpertiseCompleted(Long claimId) {

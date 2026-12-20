@@ -13,6 +13,7 @@ import ma.sinistrepro.indemnities.entity.ProvisionFund;
 import ma.sinistrepro.indemnities.enums.ProvisionStatus;
 import ma.sinistrepro.indemnities.exception.ResourceNotFoundException;
 import ma.sinistrepro.indemnities.messaging.OutboxPublisher;
+import ma.sinistrepro.indemnities.messaging.ProcessedEventJournal;
 import ma.sinistrepro.indemnities.repository.IndemnityRepository;
 import ma.sinistrepro.indemnities.repository.ProvisionFundRepository;
 import ma.sinistrepro.indemnities.repository.ProvisionRepository;
@@ -27,7 +28,7 @@ import java.util.List;
 
 /**
  * Côté indemnités de la saga : réserve une provision par sinistre dans un fonds.
- * Vérification, débit et insertion de la provision sont dans une seule transaction.
+ * Garde (processed_event), débit, provision et écriture dans l'outbox sont dans une seule transaction.
  * Seul propriétaire du fonds, il est aussi le seul à pouvoir rendre une provision.
  */
 @Service
@@ -41,6 +42,7 @@ public class ProvisionService {
     private final IndemnityRepository indemnityRepository;
     private final IndemnityCalculator indemnityCalculator;
     private final OutboxPublisher outboxPublisher;
+    private final ProcessedEventJournal processedEvents;
     private final BigDecimal montantInitial;
 
     public ProvisionService(
@@ -49,12 +51,14 @@ public class ProvisionService {
             IndemnityRepository indemnityRepository,
             IndemnityCalculator indemnityCalculator,
             OutboxPublisher outboxPublisher,
+            ProcessedEventJournal processedEvents,
             @Value("${indemnites.provision-fund.initial-amount:100000.00}") BigDecimal montantInitial) {
         this.provisionRepository = provisionRepository;
         this.fundRepository = fundRepository;
         this.indemnityRepository = indemnityRepository;
         this.indemnityCalculator = indemnityCalculator;
         this.outboxPublisher = outboxPublisher;
+        this.processedEvents = processedEvents;
         this.montantInitial = montantInitial;
     }
 
@@ -67,6 +71,9 @@ public class ProvisionService {
     }
 
     public void reserver(SinistrePoliceValideeEvent event) {
+        if (!processedEvents.markProcessed(event.eventId())) {
+            return;
+        }
         SinistrePayload sinistre = event.sinistre();
 
         if (provisionRepository.existsByClaimId(sinistre.id())) {
@@ -101,6 +108,9 @@ public class ProvisionService {
      * Idempotent : seule une provision ACQUISE est recréditée.
      */
     public void liberer(SinistreAnnuleEvent event) {
+        if (!processedEvents.markProcessed(event.eventId())) {
+            return;
+        }
         Long claimId = event.sinistre().id();
         Provision provision = provisionRepository.findByClaimId(claimId).orElse(null);
 

@@ -11,6 +11,7 @@ import java.util.UUID;
 import ma.sinistrepro.claims.domain.ClaimFile;
 import ma.sinistrepro.claims.domain.ClaimStatus;
 import ma.sinistrepro.claims.event.OutboxPublisher;
+import ma.sinistrepro.claims.event.ProcessedEventJournal;
 import ma.sinistrepro.claims.exception.IdempotencyKeyReusedException;
 import ma.sinistrepro.claims.exception.InvalidClaimStatusException;
 import ma.sinistrepro.claims.exception.ResourceNotFoundException;
@@ -34,6 +35,9 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>Kafka keeps the order within a topic only, so a provision may be announced before the policy check.
  * A reserved (or refused) provision proves that the policy was accepted: both waiting statuses are valid then.
+ *
+ * <p>Two guards: processed_event stops the same event received twice, and the conditional transition stops a late
+ * event, or the same fact published again under a new eventId.
  */
 @Service
 @Transactional
@@ -47,12 +51,14 @@ public class ClaimSagaService {
     private final ClaimFileRepository claimFileRepository;
     private final ClaimPayloadMapper payloadMapper;
     private final OutboxPublisher outboxPublisher;
+    private final ProcessedEventJournal processedEvents;
 
     public ClaimSagaService(ClaimFileRepository claimFileRepository, ClaimPayloadMapper payloadMapper,
-                            OutboxPublisher outboxPublisher) {
+                            OutboxPublisher outboxPublisher, ProcessedEventJournal processedEvents) {
         this.claimFileRepository = claimFileRepository;
         this.payloadMapper = payloadMapper;
         this.outboxPublisher = outboxPublisher;
+        this.processedEvents = processedEvents;
     }
 
     /** Records the claim and starts the saga. Nothing is verified here: recorded does not mean confirmed. */
@@ -87,16 +93,25 @@ public class ClaimSagaService {
     }
 
     public void onPolicyValidated(SinistrePoliceValideeEvent event) {
+        if (!processedEvents.markProcessed(event.eventId())) {
+            return;
+        }
         int changed = claimFileRepository.advance(event.sinistre().id(), List.of(EN_ATTENTE_POLICE),
                 EN_ATTENTE_PROVISION, event.sinistre().souscripteurEmail());
         report(changed, SinistrePoliceValideeEvent.TOPIC, event, EN_ATTENTE_PROVISION);
     }
 
     public void onPolicyRefused(SinistrePoliceRefuseeEvent event) {
+        if (!processedEvents.markProcessed(event.eventId())) {
+            return;
+        }
         cancel(SinistrePoliceRefuseeEvent.TOPIC, event, List.of(EN_ATTENTE_POLICE), event.motif());
     }
 
     public void onProvisionReserved(SinistreProvisionReserveeEvent event) {
+        if (!processedEvents.markProcessed(event.eventId())) {
+            return;
+        }
         int changed = claimFileRepository.advance(event.sinistre().id(), WAITING, DECLARE,
                 event.sinistre().souscripteurEmail());
         if (report(changed, SinistreProvisionReserveeEvent.TOPIC, event, DECLARE)) {
@@ -106,6 +121,9 @@ public class ClaimSagaService {
     }
 
     public void onProvisionRefused(SinistreProvisionRefuseeEvent event) {
+        if (!processedEvents.markProcessed(event.eventId())) {
+            return;
+        }
         cancel(SinistreProvisionRefuseeEvent.TOPIC, event, WAITING, event.motif());
     }
 
@@ -129,6 +147,9 @@ public class ClaimSagaService {
 
     /** sinistre.annule received: applies it without publishing anything, otherwise it would feed itself. */
     public void onCancelled(SinistreAnnuleEvent event) {
+        if (!processedEvents.markProcessed(event.eventId())) {
+            return;
+        }
         int changed = claimFileRepository.cancel(event.sinistre().id(), CANCELLABLE, event.motif());
         report(changed, SinistreAnnuleEvent.TOPIC, event, ClaimStatus.ANNULE);
     }
@@ -141,7 +162,7 @@ public class ClaimSagaService {
         }
     }
 
-    // No row changed is information, not a failure: the message is a replay, or came too late.
+    // No row changed is information, not a failure: the message is too late, or repeats a known fact.
     private static boolean report(int changed, String topic, EnvelopeEvenement event, ClaimStatus target) {
         if (changed == 0) {
             LOGGER.info("{} ignored for claim {}: already handled or too late (eventId={})", topic,

@@ -8,6 +8,7 @@ import ma.sinistrepro.contratevent.sinistre.SinistreCreeEvent;
 import ma.sinistrepro.policies.api.CoverageVerificationResponse;
 import ma.sinistrepro.policies.event.ClaimDeclaredEvent;
 import ma.sinistrepro.policies.event.OutboxPublisher;
+import ma.sinistrepro.policies.event.ProcessedEventJournal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -25,13 +26,20 @@ public class ClaimPolicyCheckService {
 
     private final PolicyService policyService;
     private final OutboxPublisher outboxPublisher;
+    private final ProcessedEventJournal processedEvents;
 
-    public ClaimPolicyCheckService(PolicyService policyService, OutboxPublisher outboxPublisher) {
+    public ClaimPolicyCheckService(PolicyService policyService, OutboxPublisher outboxPublisher,
+                                   ProcessedEventJournal processedEvents) {
         this.policyService = policyService;
         this.outboxPublisher = outboxPublisher;
+        this.processedEvents = processedEvents;
     }
 
+    /** One transaction: inbox guard, decision, outbox row. */
     public void onClaimCreated(SinistreCreeEvent event) {
+        if (!processedEvents.markProcessed(event.eventId())) {
+            return;
+        }
         SinistrePayload claim = event.sinistre();
         // Looked up without an exception: a thrown one would roll back this transaction and publish nothing.
         if (!policyService.policyExists(claim.policyId())) {
@@ -51,7 +59,7 @@ public class ClaimPolicyCheckService {
                         claim.avecPolice(email, coverage.plafond(), coverage.franchise())));
     }
 
-    /** The claim is confirmed: records it on the policy and emails the policyholder, once per claim. */
+    /** The claim is confirmed: records it on the policy and emails the policyholder, once per claim (recordDeclaredClaim holds the guard). */
     public void onClaimConfirmed(SinistreConfirmeEvent event) {
         SinistrePayload claim = event.sinistre();
         policyService.recordDeclaredClaim(new ClaimDeclaredEvent(event.eventId(), claim.id(), claim.policyId(),

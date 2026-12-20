@@ -17,6 +17,7 @@ import ma.sinistrepro.policies.domain.PolicyStatus;
 import ma.sinistrepro.policies.domain.PremiumAdjustment;
 import ma.sinistrepro.policies.event.ClaimDeclaredEvent;
 import ma.sinistrepro.policies.event.IndemnityPaidEvent;
+import ma.sinistrepro.policies.event.ProcessedEventJournal;
 import ma.sinistrepro.policies.notification.ClaimRecordedNotification;
 import ma.sinistrepro.policies.notification.PremiumIncreasedNotification;
 import ma.sinistrepro.policies.repository.GuaranteeRepository;
@@ -42,19 +43,22 @@ public class PolicyServiceImpl implements PolicyService {
     private final PremiumAdjustmentRepository premiumAdjustmentRepository;
     private final BigDecimal premiumIncreaseRate;
     private final ApplicationEventPublisher eventPublisher;
+    private final ProcessedEventJournal processedEvents;
 
     public PolicyServiceImpl(PolicyRepository policyRepository, GuaranteeRepository guaranteeRepository,
                              PolicyClaimRepository policyClaimRepository,
                              PremiumAdjustmentRepository premiumAdjustmentRepository,
                              @Value("${policies.premium.increase-rate-per-paid-claim:0.10}")
                              BigDecimal premiumIncreaseRate,
-                             ApplicationEventPublisher eventPublisher) {
+                             ApplicationEventPublisher eventPublisher,
+                             ProcessedEventJournal processedEvents) {
         this.policyRepository = policyRepository;
         this.guaranteeRepository = guaranteeRepository;
         this.policyClaimRepository = policyClaimRepository;
         this.premiumAdjustmentRepository = premiumAdjustmentRepository;
         this.premiumIncreaseRate = premiumIncreaseRate;
         this.eventPublisher = eventPublisher;
+        this.processedEvents = processedEvents;
     }
 
     @Override
@@ -158,6 +162,9 @@ public class PolicyServiceImpl implements PolicyService {
 
     @Override
     public boolean recordDeclaredClaim(ClaimDeclaredEvent event) {
+        if (!processedEvents.markProcessed(event.eventId())) {
+            return false;
+        }
         if (!policyRepository.existsById(event.policyId())) {
             log.warn("Ignoring claim {}: policy {} does not exist", event.claimId(), event.policyId());
             return false;
@@ -189,6 +196,9 @@ public class PolicyServiceImpl implements PolicyService {
 
     @Override
     public boolean applyIndemnityPaid(IndemnityPaidEvent event) {
+        if (!processedEvents.markProcessed(event.eventId())) {
+            return false;
+        }
         Policy policy = policyRepository.findById(event.policyId()).orElse(null);
         if (policy == null) {
             log.warn("Ignoring indemnity {} for claim {}: policy {} does not exist", event.indemnityId(),
