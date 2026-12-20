@@ -128,7 +128,7 @@ Only `service-indemnites` gives a provision back, because it owns the fund. Guar
 ## Failures
 
 - A listener makes 3 attempts, 1 s apart, then logs an `ERROR` with topic, partition, offset and `eventId`, and moves on (`KafkaFailurePolicy`).
-- Events are published **after the commit**. If Kafka is down at that moment, the claim exists, its event is lost, and `Event lost` is logged. The claim then stays in `EN_ATTENTE_POLICE`. This is the known limit shown by test T4; a transactional outbox removes it.
+- Events go through a transactional outbox: if Kafka is down, they wait in the database and are sent when it is back. See [OUTBOX.md](OUTBOX.md) (TP V8.1).
 
 ## Tests of the TP
 
@@ -139,11 +139,11 @@ Start Kafka, Mailpit and the applications (see [local development](LOCAL_DEVELOP
 | 1 · nominal | Postman | `202`, then `DECLARE`; provision `ACQUISE`; fund −3700.00; email |
 | 2 · fund too low | Postman (400 000.00) | `ANNULE` with the reason; fund unchanged; no email |
 | 3 · policy refused | Postman (type `VOL`) | `ANNULE` with the reason; no provision event |
-| T1 · replay | `.\scripts\replay-event.ps1 -Topic sinistre.police.validee -ClaimId 1` | Still one provision; status and fund unchanged |
+| T1 · replay | `.\scripts\replay-event.ps1 -Topic sinistre.police.validee -ClaimId 1` | Still one provision; status and fund unchanged (stopped by `processed_event` since V8.1) |
 | 4 · release | Postman (`/cancel`), or `.\scripts\replay-event.ps1 -Topic sinistre.confirme -To sinistre.annule -ClaimId 1` | `ANNULE`; provision `LIBEREE`; fund back to its value |
 | T3 · recovery | Stop `service-indemnites`, declare, restart it | `EN_ATTENTE_PROVISION`, then `DECLARE` after the restart |
-| T4 · loss | Stop Kafka, declare | `202` after about 5 s; `ERROR ... Event lost`; claim stays `EN_ATTENTE_POLICE` |
+| T4 · Kafka down | Stop Kafka, declare, start Kafka | `202` at once; the claim waits in `EN_ATTENTE_POLICE`, then continues by itself (in V8.0 the event was lost) |
 
-T3 uses `service-indemnites` rather than the notification service: here the emails are sent by `service-polices`, which also validates the policies and keeps them in an in-memory database, so restarting it would lose the policy.
+T3 uses `service-indemnites` rather than the notification service: here the emails are sent by `service-polices`, which also validates the policies. Stopping it would pause the saga one step earlier, in `EN_ATTENTE_POLICE`.
 
 Useful reads: `GET /api/indemnities/provisions/fund`, `GET /api/indemnities/provisions/claims/{claimId}`.

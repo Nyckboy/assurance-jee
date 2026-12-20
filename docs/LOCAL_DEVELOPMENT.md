@@ -43,7 +43,19 @@ After all applications report `UP`, run:
 
 The script creates an active AUTO policy, attaches a COLLISION guarantee, and verifies coverage **through the gateway** at port `8080`. A successful run prints the policy ID, ceiling, and franchise.
 
-For manual testing, use the policy API documentation in [`service-polices/README.md`](../service-polices/README.md). The policy service's temporary H2 console is available at `http://localhost:8081/h2-console` with JDBC URL `jdbc:h2:mem:policiesdb`, user `sa`, and an empty password.
+For manual testing, use the policy API documentation in [`service-polices/README.md`](../service-polices/README.md).
+
+## Databases
+
+The three business services store their data in H2 files in `%USERPROFILE%\.sinistre-pro` (set `DATA_DIR` to change it), so it survives a restart. Their H2 consoles and JDBC URLs are in [the outbox documentation](OUTBOX.md#tests-of-the-tp).
+
+To start again with empty databases, stop the applications and run:
+
+```powershell
+.\scripts\reset-data.ps1
+```
+
+This is also needed after an incompatible change of an entity, such as a new value in an enum: Hibernate does not update existing columns.
 
 ## Run Kafka
 
@@ -57,7 +69,7 @@ The services exchange events through Kafka on `localhost:9092`:
 
 The claim saga adds seven `sinistre.*` topics: see [the saga documentation](SAGA.md).
 
-Without a broker the applications still start and answer HTTP requests, but no event is delivered. Kafka 4 runs natively on Windows with Java 17+ (no ZooKeeper, no Docker).
+Without a broker the applications still start and answer HTTP requests, but no event is delivered: the events wait in the outbox and are sent when the broker is back. Kafka 4 runs natively on Windows with Java 17+ (no ZooKeeper, no Docker).
 
 1. Download the binary `kafka_2.13-<version>.tgz` from https://kafka.apache.org/downloads and unpack it to a **short** folder. The scripts below expect `%USERPROFILE%\tools\kafka`:
 

@@ -271,6 +271,7 @@ Le service utilise Apache Kafka pour communiquer avec les autres microservices.
 
 ```json
 {
+  "eventId": "0dea2152-63b6-45b0-8c23-184c1da47911",
   "claimId": 12,
   "policyId": 3,
   "souscripteurEmail": "assure@example.com",
@@ -280,15 +281,13 @@ Le service utilise Apache Kafka pour communiquer avec les autres microservices.
 }
 ```
 
-L'événement contient exactement six champs.
+L'événement contient exactement sept champs.
 
 `dateSinistre` utilise le format ISO-8601 `yyyy-MM-dd`.
 
 `montantDeclare` est un nombre JSON.
 
-Le producteur utilise `JacksonJsonSerializer` et désactive les en-têtes de type JSON.
-
-La publication intervient via `@TransactionalEventListener` avec la phase `AFTER_COMMIT`.
+L'événement est écrit dans la table `outbox_event` dans la transaction du sinistre, puis envoyé à Kafka après le commit (voir [6.4](#64-fiabilité-des-événements)).
 
 Aucun événement n'est publié si la déclaration est refusée avant validation de la transaction.
 
@@ -304,11 +303,12 @@ Aucun événement n'est publié si la déclaration est refusée avant validation
 
 ```json
 {
+  "eventId": "0dea2152-63b6-45b0-8c23-184c1da47911",
   "claimId": 12
 }
 ```
 
-Cet événement contient uniquement l'identifiant du sinistre.
+Cet événement contient uniquement son identifiant et celui du sinistre.
 
 Il est déclenché après l'enregistrement réussi d'une expertise et la validation de la transaction.
 
@@ -318,9 +318,9 @@ Il est déclenché après l'enregistrement réussi d'une expertise et la validat
 
 **Classe producteur :**
 
-`ma.sinistrepro.claims.event.ExpertiseEventProducer`
+`ma.sinistrepro.claims.event.OutboxPublisher`
 
-La publication Kafka se fait après le commit de la transaction grâce à `@TransactionalEventListener(AFTER_COMMIT)`.
+Comme `claim-declared`, il passe par l'outbox.
 
 ### 6.3. Événement indemnity-paid
 
@@ -374,23 +374,12 @@ Le montant payé reste géré par `service-indemnites`.
 
 ### 6.4. Fiabilité des événements
 
-Les producteurs `claim-declared` et `expertise-completed` publient leurs messages après le commit des transactions locales.
+Tous les événements du service passent par une outbox transactionnelle, et tous ceux qu'il reçoit par une inbox (voir [`docs/OUTBOX.md`](../docs/OUTBOX.md)) :
 
-Cette approche évite de publier les événements associés à des transactions annulées, mais ne garantit pas une livraison exactement une fois entre la base de données et Kafka.
+- **Aucun événement perdu :** il est enregistré dans `outbox_event` avec le changement qu'il annonce. Si Kafka est arrêté, un relais l'envoie plus tard.
+- **Aucun effet en double :** un `eventId` déjà présent dans `processed_event` est ignoré.
 
-En cas de panne entre le commit et la publication, un événement peut être perdu.
-
-Une architecture de production nécessiterait notamment :
-
-- Un mécanisme Transactional Outbox pour les producteurs.
-- Une stratégie de retry.
-- Une Dead Letter Topic pour les messages non traitables.
-- Un suivi des erreurs de publication.
-- Une gestion durable des événements dupliqués.
-
-Le service `service-indemnites` utilise une table Outbox pour enregistrer ses événements `indemnity-paid`.
-
-Le consommateur de `service-sinistres` gère les répétitions simples d'événements lorsqu'un sinistre possède déjà le statut `INDEMNISE`.
+Limite : un message qui échoue trois fois est journalisé en `ERROR` puis abandonné. Une architecture de production ajouterait une Dead Letter Topic.
 
 Un message `indemnity-paid` qui ne pourra jamais être appliqué (JSON illisible, champs manquants, sinistre inconnu, autre police, statut incorrect) est journalisé puis ignoré, au lieu d'être réessayé 10 fois par Kafka.
 
@@ -400,12 +389,12 @@ La configuration est servie par le Config Server (voir [`docs/CONFIG_SERVER.md`]
 
 | Fichier | Contenu |
 |---------|---------|
-| [`config-repo/service-sinistres.properties`](../config-repo/service-sinistres.properties) | Base H2, JPA, console H2, adresse Kafka, `max.block.ms=5000` |
+| [`config-repo/service-sinistres.properties`](../config-repo/service-sinistres.properties) | Base H2, JPA, console H2, adresse Kafka |
 | `config-repo/application.properties` | Partagé : adresse Eureka (`EUREKA_URL`), nommage des instances, endpoints actuator |
 | `src/main/resources/application.properties` | Nom, port, import du Config Server et sérialiseurs Kafka (liés au code) |
 | `src/test/resources/config/application.properties` | Tests : Config Server et Eureka désactivés |
 
-Avec `max.block.ms=5000`, si Kafka est arrêté, déclarer un sinistre ou enregistrer une expertise attend au plus 5 s (60 s par défaut).
+Si Kafka est arrêté, déclarer un sinistre ou enregistrer une expertise répond sans attendre : l'envoi se fait en arrière-plan, et l'événement reste dans l'outbox.
 
 ### Configuration locale
 
@@ -429,9 +418,9 @@ Avec `max.block.ms=5000`, si Kafka est arrêté, déclarer un sinistre ou enregi
 
 ### Base de données
 
-Le service utilise H2 en mémoire (`jdbc:h2:mem:claimsdb`, défini dans `config-repo/service-sinistres.properties`).
+Le service utilise une base H2 en fichier (`jdbc:h2:file:~/.sinistre-pro/claimsdb`, définie dans `config-repo/service-sinistres.properties`).
 
-Les données ne sont pas conservées après l'arrêt du processus.
+Les données sont conservées après l'arrêt du processus. `scripts/reset-data.ps1` les supprime.
 
 La console H2 est configurée sur :
 
