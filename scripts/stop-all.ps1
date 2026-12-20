@@ -21,10 +21,13 @@ function Get-CommandLine([int]$processId) {
     return ''
 }
 
-# Windows reuses process ids, so a process is only stopped when its command line names the application's folder.
+# Windows reuses process ids, so a process is only stopped when its command line shows that it is ours.
 function Test-BelongsTo([int]$processId, [string]$applicationName) {
     $directory = Join-Path $projectRoot $applicationName
-    return (Get-CommandLine $processId).IndexOf($directory, [StringComparison]::OrdinalIgnoreCase) -ge 0
+    $commandLine = Get-CommandLine $processId
+    # The launcher's command line names the folder; the application's own one only names its main class.
+    return $commandLine.IndexOf($directory, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+        $commandLine -match '\sma\.sinistrepro\.\S+Application\b'
 }
 
 function Get-ListeningProcessId([int]$port) {

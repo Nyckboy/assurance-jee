@@ -18,6 +18,8 @@ import ma.sinistrepro.claims.client.PolicyClient;
 import ma.sinistrepro.claims.domain.ClaimFile;
 import ma.sinistrepro.claims.domain.ClaimStatus;
 import ma.sinistrepro.claims.event.ClaimDeclaredEvent;
+import ma.sinistrepro.claims.event.SagaMessage;
+import ma.sinistrepro.contratevent.sinistre.SinistreAnnuleEvent;
 import ma.sinistrepro.claims.repository.ClaimFileRepository;
 
 @Service
@@ -26,14 +28,17 @@ public class ClaimServiceImpl implements ClaimService {
     private final ClaimFileRepository claimFileRepository;
     private final PolicyClient policyClient;
     private final ApplicationEventPublisher eventPublisher;
+    private final ClaimPayloadMapper payloadMapper;
 
     public ClaimServiceImpl(
             ClaimFileRepository claimFileRepository,
             PolicyClient policyClient,
-            ApplicationEventPublisher eventPublisher) {
+            ApplicationEventPublisher eventPublisher,
+            ClaimPayloadMapper payloadMapper) {
         this.claimFileRepository = claimFileRepository;
         this.policyClient = policyClient;
         this.eventPublisher = eventPublisher;
+        this.payloadMapper = payloadMapper;
     }
 
     @Override
@@ -128,6 +133,7 @@ public class ClaimServiceImpl implements ClaimService {
     public void deleteClaim(Long id) {
         ClaimFile claim = getClaimById(id);
         requireStatus(claim, ClaimStatus.DECLARE, "deleted");
+        announceCancellation(claim, ClaimStatus.ANNULE, "Claim deleted");
         claimFileRepository.delete(claim);
     }
 
@@ -138,7 +144,14 @@ public class ClaimServiceImpl implements ClaimService {
         requireStatus(claim, ClaimStatus.EN_EXPERTISE, "refused");
         claim.setStatut(ClaimStatus.REFUSE);
         claim.setMotifRefus(motif);
+        announceCancellation(claim, ClaimStatus.REFUSE, motif);
         return claim;
+    }
+
+    // Compensation: service-indemnites releases the provision and cancels the unpaid indemnity of this claim.
+    private void announceCancellation(ClaimFile claim, ClaimStatus status, String motif) {
+        eventPublisher.publishEvent(new SagaMessage(SinistreAnnuleEvent.TOPIC, SinistreAnnuleEvent.racine(
+                payloadMapper.correlationId(claim), payloadMapper.toPayload(claim).avecStatut(status.name()), motif)));
     }
 
     private static void requireStatus(ClaimFile claim, ClaimStatus required, String action) {

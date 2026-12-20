@@ -25,6 +25,12 @@
     </properties>
 
     <dependencies>
+        <!-- Saga events shared by the services -->
+        <dependency>
+            <groupId>ma.sinistrepro</groupId>
+            <artifactId>contrat-event</artifactId>
+            <version>0.0.1-SNAPSHOT</version>
+        </dependency>
 
         <!-- Spring Boot Actuator -->
         <dependency>

@@ -25,6 +25,8 @@ public interface PolicyService {
 
     PolicyResponse findPolicy(Long policyId);
 
+    boolean policyExists(Long policyId);
+
     PolicyResponse updatePolicy(Long policyId, PolicyRequest request);
 
     void deletePolicy(Long policyId);

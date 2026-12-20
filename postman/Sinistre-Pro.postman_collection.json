@@ -2068,6 +2068,718 @@
           ]
         }
       ]
+    },
+    {
+      "name": "06 - Saga chorégraphiée (V8)",
+      "description": "POST /api/claims/new répond 202, puis chaque service réagit aux événements des autres. Kafka obligatoire. Les numéros de test sont ceux du TP V8.0.",
+      "item": [
+        {
+          "name": "Préparer : police assurée",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/policies",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"souscripteurEmail\": \"{{runEmail}}\",\n  \"typeCouverture\": \"AUTO\",\n  \"montantCouvert\": 500000.0,\n  \"prime\": 600.0,\n  \"dateEffet\": \"2026-01-01\",\n  \"statut\": \"ACTIVE\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Chaque exécution utilise un assuré différent (email unique), pour pouvoir rejouer la collection.",
+                  "const runId = Date.now();",
+                  "pm.collectionVariables.set('runId', runId);",
+                  "pm.collectionVariables.set('runEmail', `assure.${runId}@example.com`);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('sagaPolicyId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Préparer : garantie COLLISION (plafond 500000)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/policies/{{sagaPolicyId}}/guarantees",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"libelle\": \"COLLISION\",\n  \"plafond\": 500000.0,\n  \"franchise\": 500.0\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Fonds de provision avant la saga",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/indemnities/provisions/fund"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('fundBefore', pm.response.json().montantDisponible);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Test 1 · nominal : déclarer (202)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{sagaKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/claims/new",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyId\": {{sagaPolicyId}},\n  \"dateSinistre\": \"2026-11-20\",\n  \"type\": \"COLLISION\",\n  \"montantDeclare\": 4200.0\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('sagaKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 202', () => pm.response.to.have.status(202));",
+                  "pm.test('Enregistré, pas encore confirmé', () => pm.expect(pm.response.json().statut).to.eql('EN_ATTENTE_POLICE'));",
+                  "pm.test('En-tête Location', () => pm.response.to.have.header('Location'));",
+                  "pm.collectionVariables.set('sagaClaimId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Test 1 · même requête renvoyée (200, même sinistre)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{sagaKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/claims/new",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyId\": {{sagaPolicyId}},\n  \"dateSinistre\": \"2026-11-20\",\n  \"type\": \"COLLISION\",\n  \"montantDeclare\": 4200.0\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Aucun nouveau sinistre', () => pm.expect(pm.response.json().id).to.eql(Number(pm.collectionVariables.get('sagaClaimId'))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Test 1 · ⏱ le sinistre est confirmé (DECLARE)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/claims/{{sagaClaimId}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Les événements Kafka sont asynchrones : on laisse le temps aux consommateurs de les traiter.",
+                  "const waitMs = Number(pm.collectionVariables.get('eventWaitMs'));",
+                  "setTimeout(() => {}, waitMs);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "const claim = pm.response.json();",
+                  "pm.test('Statut DECLARE', () => pm.expect(claim.statut).to.eql('DECLARE'));",
+                  "pm.test('Email ajouté par service-polices', () => pm.expect(claim.souscripteurEmail).to.eql(pm.collectionVariables.get('runEmail')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Test 1 · une provision ACQUISE de 3700.00",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/indemnities/provisions/claims/{{sagaClaimId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Provision ACQUISE', () => {",
+                  "    pm.expect(pm.response.json().statut).to.eql('ACQUISE');",
+                  "    pm.expect(pm.response.json().montant).to.eql(3700.00);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Test 1 · le fonds est débité",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/indemnities/provisions/fund"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Fonds - 3700.00', () => pm.expect(pm.response.json().montantDisponible).to.eql(Number(pm.collectionVariables.get('fundBefore')) - 3700));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Test 1 · Mailpit : email « sinistre enregistré »",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{mailpitUrl}}/api/v1/search?query=to:{{runEmail}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "pm.test(\"Email reçu par l'assuré\", () => {",
+                  "    const subjects = pm.response.json().messages.map(message => message.Subject);",
+                  "    const expected = `Sinistre n°${pm.collectionVariables.get('sagaClaimId')} enregistré`;",
+                  "    pm.expect(subjects.some(subject => subject.startsWith(expected)), subjects.join(' | ')).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Test 2 · fonds insuffisant : déclarer 400000 (202)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/claims/new",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyId\": {{sagaPolicyId}},\n  \"dateSinistre\": \"2026-11-20\",\n  \"type\": \"COLLISION\",\n  \"montantDeclare\": 400000.0\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 202', () => pm.response.to.have.status(202));",
+                  "pm.test('Enregistré, pas encore confirmé', () => pm.expect(pm.response.json().statut).to.eql('EN_ATTENTE_POLICE'));",
+                  "pm.test('En-tête Location', () => pm.response.to.have.header('Location'));",
+                  "pm.collectionVariables.set('sagaRefusedFundId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Test 2 · ⏱ le sinistre est annulé avec le motif",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/claims/{{sagaRefusedFundId}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Les événements Kafka sont asynchrones : on laisse le temps aux consommateurs de les traiter.",
+                  "const waitMs = Number(pm.collectionVariables.get('eventWaitMs'));",
+                  "setTimeout(() => {}, waitMs);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "const claim = pm.response.json();",
+                  "pm.test('Statut ANNULE', () => pm.expect(claim.statut).to.eql('ANNULE'));",
+                  "pm.test('Motif du fonds', () => pm.expect(claim.motifRefus).to.include('insuffisant'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Test 2 · le fonds est inchangé",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/indemnities/provisions/fund"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Aucun débit pour ce sinistre', () => pm.expect(pm.response.json().montantDisponible).to.eql(Number(pm.collectionVariables.get('fundBefore')) - 3700));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Test 3 · police refusée : déclarer un VOL (202)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/claims/new",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyId\": {{sagaPolicyId}},\n  \"dateSinistre\": \"2026-11-20\",\n  \"type\": \"VOL\",\n  \"montantDeclare\": 4200.0\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 202', () => pm.response.to.have.status(202));",
+                  "pm.test('Enregistré, pas encore confirmé', () => pm.expect(pm.response.json().statut).to.eql('EN_ATTENTE_POLICE'));",
+                  "pm.test('En-tête Location', () => pm.response.to.have.header('Location'));",
+                  "pm.collectionVariables.set('sagaRefusedPolicyId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Test 3 · ⏱ le sinistre est annulé avec le motif",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/claims/{{sagaRefusedPolicyId}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Les événements Kafka sont asynchrones : on laisse le temps aux consommateurs de les traiter.",
+                  "const waitMs = Number(pm.collectionVariables.get('eventWaitMs'));",
+                  "setTimeout(() => {}, waitMs);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "const claim = pm.response.json();",
+                  "pm.test('Statut ANNULE', () => pm.expect(claim.statut).to.eql('ANNULE'));",
+                  "pm.test('Motif de la police', () => pm.expect(claim.motifRefus).to.eql('No matching guarantee'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Test 4 · compensation : annuler le sinistre confirmé",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/claims/{{sagaClaimId}}/cancel",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"motif\": \"Déclaration en double\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "const claim = pm.response.json();",
+                  "pm.test('Statut ANNULE', () => pm.expect(claim.statut).to.eql('ANNULE'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Test 4 · ⏱ la provision est LIBEREE",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/indemnities/provisions/claims/{{sagaClaimId}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Les événements Kafka sont asynchrones : on laisse le temps aux consommateurs de les traiter.",
+                  "const waitMs = Number(pm.collectionVariables.get('eventWaitMs'));",
+                  "setTimeout(() => {}, waitMs);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Provision LIBEREE', () => pm.expect(pm.response.json().statut).to.eql('LIBEREE'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Test 4 · le fonds retrouve sa valeur initiale",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/indemnities/provisions/fund"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Fonds revenu', () => pm.expect(pm.response.json().montantDisponible).to.eql(Number(pm.collectionVariables.get('fundBefore'))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Test 4 · une deuxième annulation est refusée (409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/claims/{{sagaClaimId}}/cancel",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"motif\": \"Déclaration en double\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 409', () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refus après expertise : déclarer (202)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/claims/new",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyId\": {{sagaPolicyId}},\n  \"dateSinistre\": \"2026-11-20\",\n  \"type\": \"COLLISION\",\n  \"montantDeclare\": 4200.0\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 202', () => pm.response.to.have.status(202));",
+                  "pm.test('Enregistré, pas encore confirmé', () => pm.expect(pm.response.json().statut).to.eql('EN_ATTENTE_POLICE'));",
+                  "pm.test('En-tête Location', () => pm.response.to.have.header('Location'));",
+                  "pm.collectionVariables.set('sagaAssessedId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refus après expertise : ⏱ expertise",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/claims/{{sagaAssessedId}}/expertises",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expertNom\": \"Expert Benali\",\n  \"date\": \"2026-11-21\",\n  \"montantEstime\": 4000.0,\n  \"avis\": \"Dommage douteux\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Les événements Kafka sont asynchrones : on laisse le temps aux consommateurs de les traiter.",
+                  "const waitMs = Number(pm.collectionVariables.get('eventWaitMs'));",
+                  "setTimeout(() => {}, waitMs);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refus après expertise : ⏱ indemnité CALCULEE",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/indemnities?claimIds={{sagaAssessedId}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Les événements Kafka sont asynchrones : on laisse le temps aux consommateurs de les traiter.",
+                  "const waitMs = Number(pm.collectionVariables.get('eventWaitMs'));",
+                  "setTimeout(() => {}, waitMs);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Indemnité CALCULEE', () => pm.expect(pm.response.json()[0].statut).to.eql('CALCULEE'));",
+                  "pm.collectionVariables.set('sagaIndemnityId', pm.response.json()[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refus après expertise : refuser le sinistre",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/claims/{{sagaAssessedId}}/refuse",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"motif\": \"Dommage exclu du contrat\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "const claim = pm.response.json();",
+                  "pm.test('Statut REFUSE', () => pm.expect(claim.statut).to.eql('REFUSE'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refus après expertise : ⏱ indemnité ANNULEE par la saga",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/indemnities/{{sagaIndemnityId}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Les événements Kafka sont asynchrones : on laisse le temps aux consommateurs de les traiter.",
+                  "const waitMs = Number(pm.collectionVariables.get('eventWaitMs'));",
+                  "setTimeout(() => {}, waitMs);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Indemnité ANNULEE', () => pm.expect(pm.response.json().statut).to.eql('ANNULEE'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refus après expertise : le fonds retrouve sa valeur initiale",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/indemnities/provisions/fund"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Statut 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Fonds revenu', () => pm.expect(pm.response.json().montantDisponible).to.eql(Number(pm.collectionVariables.get('fundBefore'))));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
     }
   ],
   "variable": [
@@ -2149,6 +2861,38 @@
     },
     {
       "key": "indemnityClaimId",
+      "value": ""
+    },
+    {
+      "key": "sagaPolicyId",
+      "value": ""
+    },
+    {
+      "key": "sagaKey",
+      "value": ""
+    },
+    {
+      "key": "sagaClaimId",
+      "value": ""
+    },
+    {
+      "key": "sagaRefusedFundId",
+      "value": ""
+    },
+    {
+      "key": "sagaRefusedPolicyId",
+      "value": ""
+    },
+    {
+      "key": "sagaAssessedId",
+      "value": ""
+    },
+    {
+      "key": "sagaIndemnityId",
+      "value": ""
+    },
+    {
+      "key": "fundBefore",
       "value": ""
     }
   ]

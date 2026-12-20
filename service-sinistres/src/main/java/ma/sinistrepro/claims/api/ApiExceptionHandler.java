@@ -7,6 +7,7 @@ import java.util.stream.Collectors;
 import ma.sinistrepro.claims.exception.ClaimsApiException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -48,6 +49,12 @@ public class ApiExceptionHandler {
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     ResponseEntity<Map<String, Object>> handleTypeMismatch(MethodArgumentTypeMismatchException exception) {
         return error(HttpStatus.BAD_REQUEST, "Invalid value for " + exception.getName());
+    }
+
+    // Someone else changed the same claim at the same moment.
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    ResponseEntity<Map<String, Object>> handleConcurrentChange(OptimisticLockingFailureException exception) {
+        return error(HttpStatus.CONFLICT, "The claim was changed by another request: read it again and retry");
     }
 
     @ExceptionHandler(Exception.class)

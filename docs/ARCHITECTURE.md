@@ -86,6 +86,8 @@ Thick arrows are synchronous OpenFeign calls; dotted arrows are Kafka events. Th
 | Kafka | 9092 | Asynchronous events between the services. |
 | Mailpit | 1025 / 8025 | Local SMTP server and inbox for the emails. |
 
+The claim saga adds seven `sinistre.*` topics and a provision fund in service-indemnites (`Provision`, `ProvisionFund`): see [SAGA.md](SAGA.md).
+
 ## 2. Class diagrams per microservice
 
 Each service owns its tables. **No foreign key ever crosses a service boundary.** Another service's object is referenced only by its id (`policyId`, `claimId`, `indemnityId`). Remote classes appear below as `Remote…` with the `«remote»` stereotype, linked by dashed arrows. [Section 3](#3-how-remote-references-are-managed) explains how each remote reference is checked.
@@ -399,5 +401,7 @@ sequenceDiagram
     P->>P: prime +10%, PremiumAdjustment
     P-)M: email "Indemnité versée", new premium
 ```
+
+This is the synchronous creation. `POST /api/claims/new` creates a claim asynchronously instead, through a choreographed saga: see [SAGA.md](SAGA.md) for its events, states and compensation.
 
 The Postman collection replays this scenario step by step and checks each arrow: folder `04 - Scénario complet` in [`postman/`](../postman).

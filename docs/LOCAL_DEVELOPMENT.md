@@ -8,7 +8,7 @@ From the repository root, run:
 .\scripts\start-all.ps1 -WaitForHealth
 ```
 
-The script starts hidden launcher processes for the config server, the discovery server, the gateway, and all three services. It starts the config server first and waits until it is `UP`, because the other applications load their configuration from it (see [the config server documentation](CONFIG_SERVER.md)). It then starts the discovery server and waits for it, because the other applications register with it (see [the discovery server documentation](DISCOVERY_SERVER.md)). It stores their process IDs under `.run/` and writes output logs to `.run/logs/`; both are ignored by Git.
+The script starts hidden launcher processes for the config server, the discovery server, the gateway, and all three services. It starts the config server first and waits until it is `UP`, because the other applications load their configuration from it (see [the config server documentation](CONFIG_SERVER.md)). It then starts the discovery server and waits for it, because the other applications register with it (see [the discovery server documentation](DISCOVERY_SERVER.md)). It first installs the shared `contrat-event` module in the local Maven repository if its sources changed. It stores their process IDs under `.run/` and writes output logs to `.run/logs/`; both are ignored by Git.
 
 Registered services are listed on the Eureka dashboard at `http://localhost:8761`. The gateway can only route to a service once it has read it from Eureka, a few seconds after the service reports `UP`. `-WaitForHealth` waits for that too: when it prints `Gateway route is ready` for the three services, requests can be sent.
 
@@ -55,6 +55,8 @@ The services exchange events through Kafka on `localhost:9092`:
 | `expertise-completed` | `service-sinistres` | `service-indemnites` |
 | `indemnity-paid` | `service-indemnites` | `service-sinistres`, `service-polices` |
 
+The claim saga adds seven `sinistre.*` topics: see [the saga documentation](SAGA.md).
+
 Without a broker the applications still start and answer HTTP requests, but no event is delivered. Kafka 4 runs natively on Windows with Java 17+ (no ZooKeeper, no Docker).
 
 1. Download the binary `kafka_2.13-<version>.tgz` from https://kafka.apache.org/downloads and unpack it to a **short** folder. The scripts below expect `%USERPROFILE%\tools\kafka`:
@@ -75,9 +77,9 @@ Without a broker the applications still start and answer HTTP requests, but no e
 
    The first start formats the storage. Kafka is ready when the log shows `Kafka Server started`. Stop it with Ctrl+C. Use `-KafkaHome <folder>` (or `KAFKA_HOME`) for another installation folder.
 
-3. Start the applications with `.\scripts\start-all.ps1 -WaitForHealth`, in any order relative to Kafka. Topics are created automatically on first use.
+3. Start the applications with `.\scripts\start-all.ps1 -WaitForHealth`, in any order relative to Kafka. The topics are created by `create-kafka-topics.ps1`, which `start-kafka.ps1` runs by itself: wait for `Kafka topics are ready`. A topic missing from that script does not exist, because automatic creation is off.
 
-The script turns off the deletion of old messages (7 days by default): on Windows, Kafka cannot rename files it still has open, and the broker would shut itself down. To start again from an empty broker, stop Kafka and delete `%USERPROFILE%\tools\kafka-data`. Another broker can be used with `KAFKA_BOOTSTRAP_SERVERS`.
+The script turns off the deletion of old messages (7 days by default): on Windows, Kafka cannot rename files it still has open, and the broker would shut itself down, then refuse to start. To start again from an empty broker, stop Kafka and delete `%USERPROFILE%\tools\kafka-data`. Another broker can be used with `KAFKA_BOOTSTRAP_SERVERS`.
 
 ## See the emails (Mailpit)
 

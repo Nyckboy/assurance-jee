@@ -32,9 +32,10 @@ public class IndemnityService {
     private static final Logger log = LoggerFactory.getLogger(IndemnityService.class);
 
     // Statuts du sinistre, définis par service-sinistres.
+    private static final String STATUT_DECLARE = "DECLARE";
     private static final String STATUT_EN_EXPERTISE = "EN_EXPERTISE";
-    private static final String STATUT_INDEMNISE = "INDEMNISE";
     private static final String STATUT_REFUSE = "REFUSE";
+    private static final String STATUT_ANNULE = "ANNULE";
 
     private final IndemnityRepository indemnityRepository;
     private final ClaimServiceClient claimServiceClient;
@@ -42,6 +43,7 @@ public class IndemnityService {
     private final IndemnityCalculator indemnityCalculator;
     private final OutboxRepository outboxRepository;
     private final ObjectMapper objectMapper;
+    private final ProvisionService provisionService;
 
     // Constructeur conservé pour les tests unitaires existants.
     public IndemnityService(
@@ -55,6 +57,7 @@ public class IndemnityService {
                 policyServiceClient,
                 indemnityCalculator,
                 null,
+                null,
                 null
         );
     }
@@ -66,7 +69,8 @@ public class IndemnityService {
             PolicyServiceClient policyServiceClient,
             IndemnityCalculator indemnityCalculator,
             OutboxRepository outboxRepository,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            ProvisionService provisionService) {
 
         this.indemnityRepository = indemnityRepository;
         this.claimServiceClient = claimServiceClient;
@@ -74,6 +78,7 @@ public class IndemnityService {
         this.indemnityCalculator = indemnityCalculator;
         this.outboxRepository = outboxRepository;
         this.objectMapper = objectMapper;
+        this.provisionService = provisionService;
     }
 
     public void handleExpertiseCompleted(Long claimId) {
@@ -117,9 +122,9 @@ public class IndemnityService {
             );
         }
 
-        if (STATUT_REFUSE.equals(claim.statut())) {
+        if (STATUT_REFUSE.equals(claim.statut()) || STATUT_ANNULE.equals(claim.statut())) {
             throw new ResourceConflictException(
-                    "Le sinistre " + claimId + " est refusé : aucune indemnité ne peut être calculée."
+                    "Le sinistre " + claimId + " est " + claim.statut() + " : aucune indemnité ne peut être calculée."
             );
         }
 
@@ -259,6 +264,8 @@ public class IndemnityService {
             );
         }
 
+        provisionService.consommer(saved.getClaimId(), saved.getMontantCalcule());
+
         return toResponse(saved);
     }
 
@@ -321,7 +328,7 @@ public class IndemnityService {
         indemnityRepository.delete(indemnity);
     }
 
-    // Validation de la référence distante : le sinistre doit exister (404 sinon) et être encore ouvert.
+    // Validation de la référence distante : le sinistre doit exister (404 sinon) et être ouvert (DECLARE ou EN_EXPERTISE).
     private void verifyClaimAcceptsIndemnity(Long claimId) {
         ClaimResponse claim = claimServiceClient.getClaimById(claimId);
 
@@ -331,10 +338,10 @@ public class IndemnityService {
             );
         }
 
-        if (STATUT_REFUSE.equals(claim.statut()) || STATUT_INDEMNISE.equals(claim.statut())) {
+        if (!STATUT_DECLARE.equals(claim.statut()) && !STATUT_EN_EXPERTISE.equals(claim.statut())) {
             throw new ResourceConflictException(
                     "Le sinistre " + claimId + " est " + claim.statut()
-                            + " : il n'accepte plus d'indemnité."
+                            + " : il n'accepte pas d'indemnité."
             );
         }
     }

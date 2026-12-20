@@ -37,6 +37,10 @@ public class Indemnity {
     @Column(nullable = false)
     private IndemnityStatus statut;
 
+    // Détecte un changement simultané, par exemple un paiement pendant l'annulation du sinistre.
+    @Version
+    private Long version;
+
     public Indemnity() {
     }
 
