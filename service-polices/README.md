@@ -1,6 +1,6 @@
 # service-polices
 
-Owns insurance policies and their guarantees. It runs locally on port `8081` with an in-memory H2 database.
+Owns insurance policies and their guarantees. It runs locally on port `8081` with an H2 database stored in a file.
 
 Its datasource and JPA settings are served by the config server from [`config-repo/service-polices.properties`](../config-repo/service-polices.properties); see [the config server documentation](../docs/CONFIG_SERVER.md).
 
@@ -10,7 +10,7 @@ Its datasource and JPA settings are served by the config server from [`config-re
 - Health check: `http://localhost:8081/actuator/health`
 - Gateway path: `http://localhost:8080/api/policies/**`
 
-Use JDBC URL `jdbc:h2:mem:policiesdb` in the H2 console, username `sa`, and an empty password.
+Use JDBC URL `jdbc:h2:file:~/.sinistre-pro/policiesdb` in the H2 console, username `sa`, and an empty password.
 
 ## API contract
 
@@ -66,10 +66,10 @@ Published by `service-sinistres` when a covered claim is saved with status `DECL
 | Topic | `claim-declared` |
 | Key | `claimId` as a string |
 | Consumer group | `service-polices` |
-| Payload | `claimId`, `policyId`, `souscripteurEmail`, `dateSinistre` (ISO date), `type`, `montantDeclare` (number) |
+| Payload | `eventId` (UUID), `claimId`, `policyId`, `souscripteurEmail`, `dateSinistre` (ISO date), `type`, `montantDeclare` (number) |
 
 ```json
-{"claimId":12,"policyId":3,"souscripteurEmail":"insured@example.com","dateSinistre":"2026-11-01","type":"COLLISION","montantDeclare":4200.00}
+{"eventId":"0dea2152-63b6-45b0-8c23-184c1da47911","claimId":12,"policyId":3,"souscripteurEmail":"insured@example.com","dateSinistre":"2026-11-01","type":"COLLISION","montantDeclare":4200.00}
 ```
 
 On each message, the service records the claim in its own `policy_claims` table and [emails the policyholder](#email-notifications).
@@ -78,31 +78,31 @@ The consumer is deliberately tolerant:
 
 - the value is read as raw JSON, so the producer's type header (`__TypeId__`) is ignored;
 - unknown fields are ignored, so the producer can add fields later;
-- a `claimId` that was already recorded is skipped, so a redelivered message is harmless;
+- an `eventId` already processed ([inbox](../docs/OUTBOX.md)) or a `claimId` already recorded is skipped, so a redelivered message is harmless;
 - a claim on an unknown policy, or an unreadable message, is logged and skipped instead of retried forever.
 
-Renaming or removing one of the six fields requires agreement with the policy owner.
+Renaming or removing one of these fields requires agreement with the policy owner.
 
 ## Kafka: consumes `indemnity-paid`
 
-Published by `service-indemnites` (through its outbox) when an indemnity is paid:
+Published by `service-indemnites` when an indemnity is paid:
 
 | Item | Value |
 | --- | --- |
 | Topic | `indemnity-paid` |
 | Key | `claimId` as a string |
 | Consumer group | `service-polices` |
-| Payload | `indemnityId`, `claimId`, `policyId`, `montantCalcule` (number), `dateVirement` (ISO date) |
+| Payload | `eventId` (UUID), `indemnityId`, `claimId`, `policyId`, `montantCalcule` (number), `dateVirement` (ISO date) |
 
 ```json
-{"indemnityId":7,"claimId":12,"policyId":3,"montantCalcule":3700.00,"dateVirement":"2026-11-22"}
+{"eventId":"e98c69f9-453d-4e9d-bbc6-c95c87bb0740","indemnityId":7,"claimId":12,"policyId":3,"montantCalcule":3700.00,"dateVirement":"2026-11-22"}
 ```
 
 **Premium rule:** each paid claim raises the policy premium by 10% of its current value, rounded to the cent. For example, 600.00 becomes 660.00, and a second paid claim makes it 726.00. The rate is `policies.premium.increase-rate-per-paid-claim` in [`config-repo/service-polices.properties`](../config-repo/service-polices.properties).
 
 Each increase is stored in the `premium_adjustments` table: claim, indemnity, amount paid, premium before and after. `GET /api/policies/{policyId}/premium-adjustments` lists them. The policyholder is [emailed](#email-notifications) with the amount paid and the new premium.
 
-The tolerance rules are the same as for `claim-declared`. A `claimId` already applied is skipped, so a redelivered message never raises the premium twice.
+The tolerance rules are the same as for `claim-declared`. An `eventId` already processed or a `claimId` already applied is skipped, so a redelivered message never raises the premium twice.
 
 Kafka's address comes from `spring.kafka.bootstrap-servers` in [`config-repo/service-polices.properties`](../config-repo/service-polices.properties) (override with `KAFKA_BOOTSTRAP_SERVERS`, default `localhost:9092`). Without a running Kafka broker the service still starts and serves its API; it only logs connection warnings. The tests use an embedded Kafka broker and need nothing installed.
 

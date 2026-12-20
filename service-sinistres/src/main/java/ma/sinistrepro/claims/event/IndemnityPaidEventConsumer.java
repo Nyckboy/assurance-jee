@@ -25,13 +25,16 @@ public class IndemnityPaidEventConsumer {
 
     private final ClaimFileRepository claimFileRepository;
     private final ObjectMapper objectMapper;
+    private final ProcessedEventJournal processedEvents;
 
     public IndemnityPaidEventConsumer(
             ClaimFileRepository claimFileRepository,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            ProcessedEventJournal processedEvents) {
 
         this.claimFileRepository = claimFileRepository;
         this.objectMapper = objectMapper;
+        this.processedEvents = processedEvents;
     }
 
     @Transactional
@@ -56,6 +59,10 @@ public class IndemnityPaidEventConsumer {
                 || event.montantCalcule().signum() < 0
                 || event.dateVirement() == null) {
             LOGGER.error("Skipping invalid indemnity-paid message: {}", message);
+            return;
+        }
+
+        if (!processedEvents.markProcessed(event.eventId())) {
             return;
         }
 

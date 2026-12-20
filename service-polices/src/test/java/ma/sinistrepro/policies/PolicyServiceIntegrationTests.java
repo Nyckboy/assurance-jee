@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.UUID;
 import ma.sinistrepro.policies.api.CoverageVerificationResponse;
 import ma.sinistrepro.policies.api.GuaranteeRequest;
 import ma.sinistrepro.policies.api.GuaranteeResponse;
@@ -89,7 +90,7 @@ class PolicyServiceIntegrationTests {
     @Test
     void declaredClaimIsRecordedOnceOnItsPolicy() {
         PolicyResponse policy = createActivePolicy();
-        ClaimDeclaredEvent event = new ClaimDeclaredEvent(12L, policy.id(), "insured@example.com",
+        ClaimDeclaredEvent event = new ClaimDeclaredEvent(UUID.randomUUID(), 12L, policy.id(), "insured@example.com",
                 LocalDate.of(2026, 11, 1), "COLLISION", new BigDecimal("4200.00"));
 
         assertThat(policyService.recordDeclaredClaim(event)).isTrue();
@@ -105,7 +106,7 @@ class PolicyServiceIntegrationTests {
 
     @Test
     void claimOnUnknownPolicyIsIgnored() {
-        ClaimDeclaredEvent event = new ClaimDeclaredEvent(13L, 999_999L, "insured@example.com",
+        ClaimDeclaredEvent event = new ClaimDeclaredEvent(UUID.randomUUID(), 13L, 999_999L, "insured@example.com",
                 LocalDate.of(2026, 11, 1), "COLLISION", new BigDecimal("4200.00"));
 
         assertThat(policyService.recordDeclaredClaim(event)).isFalse();
@@ -115,7 +116,7 @@ class PolicyServiceIntegrationTests {
     @Test
     void paidIndemnityRaisesThePremiumByTenPercentOncePerClaim() {
         PolicyResponse policy = createActivePolicy();
-        IndemnityPaidEvent event = new IndemnityPaidEvent(7L, 12L, policy.id(), new BigDecimal("3700.00"),
+        IndemnityPaidEvent event = new IndemnityPaidEvent(UUID.randomUUID(), 7L, 12L, policy.id(), new BigDecimal("3700.00"),
                 LocalDate.of(2026, 11, 22));
 
         assertThat(policyService.applyIndemnityPaid(event)).isTrue();
@@ -137,9 +138,9 @@ class PolicyServiceIntegrationTests {
     void eachPaidClaimRaisesTheCurrentPremium() {
         PolicyResponse policy = createActivePolicy();
 
-        policyService.applyIndemnityPaid(new IndemnityPaidEvent(7L, 12L, policy.id(), new BigDecimal("3700.00"),
+        policyService.applyIndemnityPaid(new IndemnityPaidEvent(UUID.randomUUID(), 7L, 12L, policy.id(), new BigDecimal("3700.00"),
                 LocalDate.of(2026, 11, 22)));
-        policyService.applyIndemnityPaid(new IndemnityPaidEvent(8L, 13L, policy.id(), new BigDecimal("900.00"),
+        policyService.applyIndemnityPaid(new IndemnityPaidEvent(UUID.randomUUID(), 8L, 13L, policy.id(), new BigDecimal("900.00"),
                 LocalDate.of(2026, 11, 23)));
 
         // 600.00 -> 660.00 -> 726.00
@@ -149,7 +150,7 @@ class PolicyServiceIntegrationTests {
 
     @Test
     void indemnityOnUnknownPolicyIsIgnored() {
-        IndemnityPaidEvent event = new IndemnityPaidEvent(7L, 12L, 999_999L, new BigDecimal("3700.00"),
+        IndemnityPaidEvent event = new IndemnityPaidEvent(UUID.randomUUID(), 7L, 12L, 999_999L, new BigDecimal("3700.00"),
                 LocalDate.of(2026, 11, 22));
 
         assertThat(policyService.applyIndemnityPaid(event)).isFalse();

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.UUID;
 import ma.sinistrepro.policies.api.PolicyRequest;
 import ma.sinistrepro.policies.api.PolicyResponse;
 import ma.sinistrepro.policies.domain.PolicyStatus;
@@ -33,9 +34,9 @@ class PolicyholderEmailFailureTests {
                 new BigDecimal("50000.00"), new BigDecimal("600.00"), LocalDate.of(2026, 1, 1),
                 PolicyStatus.ACTIVE));
 
-        boolean claimRecorded = policyService.recordDeclaredClaim(new ClaimDeclaredEvent(31L, policy.id(),
+        boolean claimRecorded = policyService.recordDeclaredClaim(new ClaimDeclaredEvent(UUID.randomUUID(), 31L, policy.id(),
                 "insured@example.com", LocalDate.of(2026, 11, 1), "COLLISION", new BigDecimal("4200.00")));
-        boolean premiumApplied = policyService.applyIndemnityPaid(new IndemnityPaidEvent(9L, 31L, policy.id(),
+        boolean premiumApplied = policyService.applyIndemnityPaid(new IndemnityPaidEvent(UUID.randomUUID(), 9L, 31L, policy.id(),
                 new BigDecimal("3700.00"), LocalDate.of(2026, 11, 22)));
 
         assertThat(claimRecorded).isTrue();

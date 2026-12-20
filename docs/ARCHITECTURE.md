@@ -41,7 +41,7 @@ flowchart TB
     indemnites --- dbi
 ```
 
-Every application loads its configuration from `config-server` at startup, then registers with Eureka as `<name>:<port>`. The gateway and the Feign clients find instances through Eureka by name (`lb://`), never by a fixed address. Each service has its own H2 database, and no other service reads it.
+Every application loads its configuration from `config-server` at startup, then registers with Eureka as `<name>:<port>`. The gateway and the Feign clients find instances through Eureka by name (`lb://`), never by a fixed address. Each service has its own H2 database, and no other service reads it. Every event is sent through a transactional outbox and processed once: see [OUTBOX.md](OUTBOX.md).
 
 ### 1.2 Communication between the services
 
@@ -73,7 +73,7 @@ Thick arrows are synchronous OpenFeign calls; dotted arrows are Kafka events. Th
 | --- | --- | --- | --- |
 | `claim-declared` | service-sinistres | service-polices | The policy records the claim and emails the policyholder. |
 | `expertise-completed` | service-sinistres | service-indemnites | The indemnity is calculated. |
-| `indemnity-paid` | service-indemnites (outbox) | service-sinistres, service-polices | The claim becomes `INDEMNISE`; the premium rises 10% and the policyholder is emailed. |
+| `indemnity-paid` | service-indemnites | service-sinistres, service-polices | The claim becomes `INDEMNISE`; the premium rises 10% and the policyholder is emailed. |
 
 | Component | Port | Role |
 | --- | --- | --- |
@@ -240,7 +240,7 @@ classDiagram
 - Lifecycle: `DECLARE` → (expertise) `EN_EXPERTISE` → (`indemnity-paid`) `INDEMNISE`. From `EN_EXPERTISE`, `POST /api/claims/{id}/refuse` moves it to `REFUSE` with a `motifRefus`; a refused claim can no longer be calculated or paid.
 - A claim can be corrected or deleted only while it is `DECLARE`.
 - Recording an expertise copies `montantEstime` into `ClaimFile.montantRetenu`, which service-indemnites reads.
-- DTOs: `ClaimRequest`/`ClaimResponse` (the Feign contract read by indemnites), `ExpertiseRequest`/`ExpertiseResponse`, `RefusalRequest`, `ClaimDetailsResponse` (enriched view). Events: `ClaimDeclaredEvent` and `ExpertiseCompletedEvent` (published after commit), `IndemnityPaidEvent` (consumed).
+- DTOs: `ClaimRequest`/`ClaimResponse` (the Feign contract read by indemnites), `ExpertiseRequest`/`ExpertiseResponse`, `RefusalRequest`, `ClaimDetailsResponse` (enriched view). Events: `ClaimDeclaredEvent` and `ExpertiseCompletedEvent` (published through the outbox), `IndemnityPaidEvent` (consumed).
 
 ### service-indemnites
 
@@ -257,11 +257,13 @@ classDiagram
     }
     class OutboxEvent {
         Long id
+        UUID eventId
+        String clePartition
         String topic
-        String eventKey
         String payload
-        LocalDateTime createdAt
-        LocalDateTime publishedAt
+        int statut
+        Instant creeLe
+        Instant envoyeLe
     }
     class IndemnityStatus {
         <<enumeration>>
@@ -301,7 +303,7 @@ classDiagram
 ```
 
 - Calculation: `montantCalcule = max(0, min(montantRetenu, plafond) − franchise)`. `montantRetenu` comes from sinistres; `plafond` and `franchise` come from polices.
-- `OutboxEvent`: `indemnity-paid` is saved in the same transaction as the payment, and a scheduled publisher sends it to Kafka. Nothing is lost if Kafka is down.
+- `OutboxEvent`: every event is saved in the same transaction as the change it announces, then sent to Kafka. Nothing is lost if Kafka is down. The three services have this table and `processed_event`: see [OUTBOX.md](OUTBOX.md).
 - Both Feign clients are protected by Retry, Circuit Breaker and timeouts, like those of the other services (see [section 5](#5-resilience-and-idempotency)).
 - DTOs: `IndemnityRequest`/`IndemnityResponse`, `ClaimResponse` and `CoverageResponse` (Feign). Events: `ExpertiseCompletedEvent` (consumed), `IndemnityPaidEvent` (published).
 
@@ -375,7 +377,7 @@ sequenceDiagram
     S->>P: Feign GET /api/policies/{id}/coverage
     P-->>S: covered, plafond, franchise
     S-->>Client: 201 claim DECLARE
-    S-)K: claim-declared (after commit)
+    S-)K: claim-declared (outbox)
     K-)P: claim-declared
     P->>P: record PolicyClaim
     P-)M: email "Sinistre n°X enregistré"
@@ -383,7 +385,7 @@ sequenceDiagram
     Client->>GW: POST /api/claims/{id}/expertises
     GW->>S: lb://service-sinistres
     S-->>Client: 201, claim EN_EXPERTISE, montantRetenu
-    S-)K: expertise-completed (after commit)
+    S-)K: expertise-completed (outbox)
     K-)I: expertise-completed
     I->>S: Feign GET /api/claims/{id}
     I->>P: Feign GET /api/policies/{id}/coverage
@@ -394,7 +396,7 @@ sequenceDiagram
     I->>S: Feign GET /api/claims/{id} (policyId)
     I->>I: PAYEE + OutboxEvent (same transaction)
     I-->>Client: 200 PAYEE
-    I-)K: indemnity-paid (outbox publisher)
+    I-)K: indemnity-paid (outbox)
     K-)S: indemnity-paid
     S->>S: claim INDEMNISE
     K-)P: indemnity-paid

@@ -1,6 +1,7 @@
 package ma.sinistrepro.claims;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -12,6 +13,10 @@ import ma.sinistrepro.claims.client.PolicyClient;
 import ma.sinistrepro.claims.domain.ClaimFile;
 import ma.sinistrepro.claims.domain.ClaimStatus;
 import ma.sinistrepro.claims.repository.ClaimFileRepository;
+import ma.sinistrepro.claims.repository.messaging.OutboxEventRepository;
+import ma.sinistrepro.claims.repository.messaging.ProcessedEventRepository;
+import ma.sinistrepro.claims.service.ClaimSagaService;
+import org.springframework.transaction.support.TransactionTemplate;
 import ma.sinistrepro.contratevent.commun.SinistrePayload;
 import ma.sinistrepro.contratevent.indemnite.SinistreProvisionRefuseeEvent;
 import ma.sinistrepro.contratevent.indemnite.SinistreProvisionReserveeEvent;
@@ -48,7 +53,10 @@ import tools.jackson.databind.json.JsonMapper;
         "spring.kafka.listener.auto-startup=true",
         "spring.kafka.consumer.auto-offset-reset=earliest"
 })
-@EmbeddedKafka(partitions = 3, bootstrapServersProperty = "spring.kafka.bootstrap-servers", topics = {
+@EmbeddedKafka(
+        // Small files: the default ones reserve about 1 GB per test class.
+        brokerProperties = {"offsets.topic.num.partitions=1", "log.index.size.max.bytes=1048576"},
+        partitions = 3, bootstrapServersProperty = "spring.kafka.bootstrap-servers", topics = {
         "sinistre.cree", "sinistre.police.validee", "sinistre.police.refusee", "sinistre.provision.reservee",
         "sinistre.provision.refusee", "sinistre.confirme", "sinistre.annule",
         "claim-declared", "expertise-completed", "indemnity-paid"})
@@ -62,13 +70,25 @@ class ClaimSagaTests {
     private EmbeddedKafkaBroker broker;
 
     @Autowired
-    private KafkaTemplate<String, Object> kafkaTemplate;
+    private KafkaTemplate<String, String> kafkaTemplate;
 
     @Autowired
     private JsonMapper jsonMapper;
 
     @Autowired
     private ClaimFileRepository claims;
+
+    @Autowired
+    private ProcessedEventRepository processedEvents;
+
+    @Autowired
+    private OutboxEventRepository outbox;
+
+    @Autowired
+    private ClaimSagaService sagaService;
+
+    @Autowired
+    private TransactionTemplate transaction;
 
     @Autowired
     private WebApplicationContext context;
@@ -203,6 +223,40 @@ class ClaimSagaTests {
         assertThat(claims.findById(id).orElseThrow().getStatut()).isEqualTo(ClaimStatus.REFUSE);
     }
 
+    @Test
+    void sameEventIsStoppedByTheInboxAndSameFactByTheTransition() throws Exception {
+        SinistreCreeEvent created = startedClaim();
+        Long id = created.sinistre().id();
+        SinistrePoliceValideeEvent validated = validated(created);
+        SinistreProvisionReserveeEvent reserved = reserved(validated);
+        // Same content, new eventId: the inbox lets it through.
+        SinistreProvisionReserveeEvent republished = reserved(validated);
+
+        send(SinistreProvisionReserveeEvent.TOPIC, id, reserved);
+        send(SinistreProvisionReserveeEvent.TOPIC, id, reserved);
+        send(SinistreProvisionReserveeEvent.TOPIC, id, republished);
+
+        await().atMost(Duration.ofSeconds(20)).until(() -> processedEvents.existsById(republished.eventId()));
+        assertThat(processedEvents.existsById(reserved.eventId())).isTrue();
+        assertThat(outbox.findAll()).filteredOn(row -> row.getTopic().equals("sinistre.confirme")
+                && row.getClePartition().equals(id.toString())).as("confirmed once").hasSize(1);
+    }
+
+    @Test
+    void failedHandlingLeavesNoMarkSoTheEventCanBeRetried() {
+        SinistreCreeEvent created = SinistreCreeEvent.racine("rollback", new SinistrePayload(999_999L, 3L, null, null,
+                null, "COLLISION", BigDecimal.TEN, null, null, null, "EN_ATTENTE_POLICE"));
+        SinistrePoliceValideeEvent validated = validated(created);
+
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+            sagaService.onPolicyValidated(validated);
+            assertThat(processedEvents.existsById(validated.eventId())).isTrue();
+            throw new IllegalStateException("on purpose");
+        })).hasMessage("on purpose");
+
+        assertThat(processedEvents.existsById(validated.eventId())).isFalse();
+    }
+
     private Long confirmedClaim() throws Exception {
         SinistreCreeEvent created = startedClaim();
         Long id = created.sinistre().id();
@@ -258,7 +312,7 @@ class ClaimSagaTests {
     }
 
     private void send(String topic, Long claimId, Object event) throws Exception {
-        kafkaTemplate.send(topic, claimId.toString(), event).get();
+        kafkaTemplate.send(topic, claimId.toString(), jsonMapper.writeValueAsString(event)).get();
     }
 
     private void awaitStatus(Long claimId, ClaimStatus expected) {

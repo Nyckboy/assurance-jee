@@ -36,6 +36,8 @@ import static org.junit.jupiter.api.Assertions.*;
         "spring.cloud.discovery.enabled=false"
 })
 @EmbeddedKafka(
+        // Small files: the default ones reserve about 1 GB per test class.
+        brokerProperties = {"offsets.topic.num.partitions=1", "log.index.size.max.bytes=1048576"},
         partitions = 1,
         topics = "expertise-completed",
         bootstrapServersProperty = "spring.kafka.bootstrap-servers"
@@ -84,8 +86,9 @@ class ExpertiseCompletedKafkaIntegrationTest {
 
             JsonNode json = objectMapper.readTree(record.value());
 
-            assertEquals(1, json.size(),
-                    "The event contract contains only claimId");
+            assertEquals(2, json.size(),
+                    "The event contract contains only eventId and claimId");
+            assertNotNull(UUID.fromString(json.get("eventId").asText()));
 
             assertEquals(claim.getId().longValue(),
                     json.get("claimId").asLong());

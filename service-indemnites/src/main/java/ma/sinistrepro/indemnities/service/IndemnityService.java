@@ -2,13 +2,13 @@ package ma.sinistrepro.indemnities.service;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.UUID;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import ma.sinistrepro.indemnities.client.ClaimResponse;
 import ma.sinistrepro.indemnities.client.ClaimServiceClient;
 import ma.sinistrepro.indemnities.client.CoverageResponse;
 import ma.sinistrepro.indemnities.client.PolicyServiceClient;
+import ma.sinistrepro.indemnities.dto.ExpertiseCompletedEvent;
 import ma.sinistrepro.indemnities.dto.IndemnityPaidEvent;
 import ma.sinistrepro.indemnities.dto.IndemnityRequest;
 import ma.sinistrepro.indemnities.dto.IndemnityResponse;
@@ -16,8 +16,8 @@ import ma.sinistrepro.indemnities.entity.Indemnity;
 import ma.sinistrepro.indemnities.enums.IndemnityStatus;
 import ma.sinistrepro.indemnities.exception.ResourceConflictException;
 import ma.sinistrepro.indemnities.exception.ResourceNotFoundException;
-import ma.sinistrepro.indemnities.outbox.OutboxEvent;
-import ma.sinistrepro.indemnities.outbox.OutboxRepository;
+import ma.sinistrepro.indemnities.messaging.OutboxPublisher;
+import ma.sinistrepro.indemnities.messaging.ProcessedEventJournal;
 import ma.sinistrepro.indemnities.repository.IndemnityRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,9 +41,9 @@ public class IndemnityService {
     private final ClaimServiceClient claimServiceClient;
     private final PolicyServiceClient policyServiceClient;
     private final IndemnityCalculator indemnityCalculator;
-    private final OutboxRepository outboxRepository;
-    private final ObjectMapper objectMapper;
+    private final OutboxPublisher outboxPublisher;
     private final ProvisionService provisionService;
+    private final ProcessedEventJournal processedEvents;
 
     // Constructeur conservé pour les tests unitaires existants.
     public IndemnityService(
@@ -68,17 +68,25 @@ public class IndemnityService {
             ClaimServiceClient claimServiceClient,
             PolicyServiceClient policyServiceClient,
             IndemnityCalculator indemnityCalculator,
-            OutboxRepository outboxRepository,
-            ObjectMapper objectMapper,
-            ProvisionService provisionService) {
+            OutboxPublisher outboxPublisher,
+            ProvisionService provisionService,
+            ProcessedEventJournal processedEvents) {
 
         this.indemnityRepository = indemnityRepository;
         this.claimServiceClient = claimServiceClient;
         this.policyServiceClient = policyServiceClient;
         this.indemnityCalculator = indemnityCalculator;
-        this.outboxRepository = outboxRepository;
-        this.objectMapper = objectMapper;
+        this.outboxPublisher = outboxPublisher;
         this.provisionService = provisionService;
+        this.processedEvents = processedEvents;
+    }
+
+    /** Une seule transaction : garde (processed_event) puis calcul. Si le calcul échoue, la marque est annulée avec lui. */
+    public void handleExpertiseCompleted(ExpertiseCompletedEvent event) {
+        if (!processedEvents.markProcessed(event.eventId())) {
+            return;
+        }
+        handleExpertiseCompleted(event.claimId());
     }
 
     public void handleExpertiseCompleted(Long claimId) {
@@ -197,7 +205,7 @@ public class IndemnityService {
 
     public IndemnityResponse confirmPayment(Long id) {
 
-        if (outboxRepository == null || objectMapper == null) {
+        if (outboxPublisher == null) {
             throw new IllegalStateException(
                     "Le mécanisme Outbox n'est pas configuré."
             );
@@ -241,28 +249,16 @@ public class IndemnityService {
 
         Indemnity saved = indemnityRepository.save(indemnity);
 
-        IndemnityPaidEvent event = new IndemnityPaidEvent(
+        // Écrit dans l'outbox dans cette transaction, envoyé à Kafka après le commit.
+        UUID eventId = UUID.randomUUID();
+        outboxPublisher.publish(IndemnityPaidEvent.TOPIC, saved.getClaimId(), eventId, new IndemnityPaidEvent(
+                eventId,
                 saved.getId(),
                 saved.getClaimId(),
                 claim.policyId(),
                 saved.getMontantCalcule(),
                 saved.getDateVirement()
-        );
-
-        try {
-            String payload = objectMapper.writeValueAsString(event);
-
-            outboxRepository.save(new OutboxEvent(
-                    "indemnity-paid",
-                    saved.getClaimId().toString(),
-                    payload
-            ));
-        } catch (JsonProcessingException exception) {
-            throw new IllegalStateException(
-                    "Impossible de créer l'événement indemnity-paid.",
-                    exception
-            );
-        }
+        ));
 
         provisionService.consommer(saved.getClaimId(), saved.getMontantCalcule());
 

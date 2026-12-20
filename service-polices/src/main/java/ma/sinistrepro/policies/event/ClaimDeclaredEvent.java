@@ -3,6 +3,7 @@ package ma.sinistrepro.policies.event;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.UUID;
 
 /**
  * Payload of the claim-declared topic, as agreed with service-sinistres.
@@ -10,6 +11,7 @@ import java.time.LocalDate;
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record ClaimDeclaredEvent(
+        UUID eventId,
         Long claimId,
         Long policyId,
         String souscripteurEmail,

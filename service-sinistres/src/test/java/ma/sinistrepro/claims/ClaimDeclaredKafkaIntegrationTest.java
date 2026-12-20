@@ -32,7 +32,10 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 @SpringBootTest
-@EmbeddedKafka(partitions = 1, topics = "claim-declared",
+@EmbeddedKafka(
+        // Small files: the default ones reserve about 1 GB per test class.
+        brokerProperties = {"offsets.topic.num.partitions=1", "log.index.size.max.bytes=1048576"},
+        partitions = 1, topics = "claim-declared",
         bootstrapServersProperty = "spring.kafka.bootstrap-servers")
 class ClaimDeclaredKafkaIntegrationTest {
 
@@ -66,7 +69,8 @@ class ClaimDeclaredKafkaIntegrationTest {
             assertEquals(saved.getId().toString(), record.key());
 
             JsonNode json = objectMapper.readTree(record.value());
-            assertEquals(6, json.size(), "The validated event has exactly six fields");
+            assertEquals(7, json.size(), "The validated event has exactly seven fields");
+            assertNotNull(UUID.fromString(json.get("eventId").asText()));
             assertEquals(saved.getId().longValue(), json.get("claimId").asLong());
             assertEquals(3L, json.get("policyId").asLong());
             assertEquals("assure@example.com", json.get("souscripteurEmail").asText());

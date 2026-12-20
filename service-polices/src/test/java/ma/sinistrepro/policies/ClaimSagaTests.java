@@ -12,6 +12,8 @@ import ma.sinistrepro.contratevent.sinistre.SinistreCreeEvent;
 import ma.sinistrepro.policies.api.GuaranteeRequest;
 import ma.sinistrepro.policies.api.PolicyRequest;
 import ma.sinistrepro.policies.domain.PolicyStatus;
+import ma.sinistrepro.policies.repository.messaging.OutboxEventRepository;
+import ma.sinistrepro.policies.repository.messaging.ProcessedEventRepository;
 import ma.sinistrepro.policies.service.PolicyService;
 import java.time.Duration;
 import java.util.List;
@@ -35,7 +37,10 @@ import tools.jackson.databind.json.JsonMapper;
         "spring.kafka.listener.auto-startup=true",
         "spring.kafka.consumer.auto-offset-reset=earliest"
 })
-@EmbeddedKafka(partitions = 3, bootstrapServersProperty = "spring.kafka.bootstrap-servers", topics = {
+@EmbeddedKafka(
+        // Small files: the default ones reserve about 1 GB per test class.
+        brokerProperties = {"offsets.topic.num.partitions=1", "log.index.size.max.bytes=1048576"},
+        partitions = 3, bootstrapServersProperty = "spring.kafka.bootstrap-servers", topics = {
         "sinistre.cree", "sinistre.police.validee", "sinistre.police.refusee", "sinistre.provision.reservee",
         "sinistre.provision.refusee", "sinistre.confirme", "sinistre.annule",
         "claim-declared", "expertise-completed", "indemnity-paid"})
@@ -52,6 +57,12 @@ class ClaimSagaTests {
 
     @Autowired
     private PolicyService policyService;
+
+    @Autowired
+    private ProcessedEventRepository processedEvents;
+
+    @Autowired
+    private OutboxEventRepository outbox;
 
     @Test
     void coveredClaimIsValidatedWithTheDataOwnedByThePolicy() throws Exception {
@@ -102,6 +113,24 @@ class ClaimSagaTests {
                 assertThat(policyService.findPolicyClaims(policyId)).hasSize(1));
         Thread.sleep(1500);
         assertThat(policyService.findPolicyClaims(policyId)).hasSize(1);
+    }
+
+    @Test
+    void replayedClaimIsAnsweredOnce() throws Exception {
+        SinistreCreeEvent created = SinistreCreeEvent.racine("cmd-6",
+                claim(106, policy(PolicyStatus.ACTIVE), "COLLISION", "4200.00"));
+        send(SinistreCreeEvent.TOPIC, 106, created);
+        send(SinistreCreeEvent.TOPIC, 106, created);
+        // Same key, so same partition: once this one is processed, the replay before it was too.
+        SinistreCreeEvent last = SinistreCreeEvent.racine("cmd-7", claim(106, 999_999L, "COLLISION", "1.00"));
+        send(SinistreCreeEvent.TOPIC, 106, last);
+
+        await().atMost(Duration.ofSeconds(20)).until(() -> processedEvents.existsById(last.eventId()));
+        assertThat(processedEvents.existsById(created.eventId())).isTrue();
+        assertThat(outbox.findAll()).filteredOn(row -> row.getClePartition().equals("106")
+                && row.getTopic().equals("sinistre.police.validee")).hasSize(1);
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(outbox.findAll())
+                .filteredOn(row -> row.getClePartition().equals("106")).allMatch(row -> row.getStatut() == 1));
     }
 
     private Long policy(PolicyStatus status) {

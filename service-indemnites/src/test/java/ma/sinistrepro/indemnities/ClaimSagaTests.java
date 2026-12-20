@@ -15,6 +15,8 @@ import ma.sinistrepro.indemnities.enums.IndemnityStatus;
 import ma.sinistrepro.indemnities.enums.ProvisionStatus;
 import ma.sinistrepro.indemnities.repository.IndemnityRepository;
 import ma.sinistrepro.indemnities.repository.ProvisionRepository;
+import ma.sinistrepro.indemnities.repository.messaging.OutboxEventRepository;
+import ma.sinistrepro.indemnities.repository.messaging.ProcessedEventRepository;
 import ma.sinistrepro.indemnities.service.ProvisionService;
 import java.time.Duration;
 import java.util.List;
@@ -39,7 +41,10 @@ import tools.jackson.databind.json.JsonMapper;
         "spring.kafka.consumer.auto-offset-reset=earliest",
         "indemnites.provision-fund.initial-amount=100000.00"
 })
-@EmbeddedKafka(partitions = 3, bootstrapServersProperty = "spring.kafka.bootstrap-servers", topics = {
+@EmbeddedKafka(
+        // Small files: the default ones reserve about 1 GB per test class.
+        brokerProperties = {"offsets.topic.num.partitions=1", "log.index.size.max.bytes=1048576"},
+        partitions = 3, bootstrapServersProperty = "spring.kafka.bootstrap-servers", topics = {
         "sinistre.cree", "sinistre.police.validee", "sinistre.police.refusee", "sinistre.provision.reservee",
         "sinistre.provision.refusee", "sinistre.confirme", "sinistre.annule",
         "claim-declared", "expertise-completed", "indemnity-paid"})
@@ -56,6 +61,12 @@ class ClaimSagaTests {
 
     @Autowired
     private ProvisionService provisionService;
+
+    @Autowired
+    private ProcessedEventRepository processedEvents;
+
+    @Autowired
+    private OutboxEventRepository outbox;
 
     @Autowired
     private ProvisionRepository provisions;
@@ -78,6 +89,19 @@ class ClaimSagaTests {
         Thread.sleep(1500);
         assertThat(available()).isEqualByComparingTo(before.subtract(new BigDecimal("3700.00")));
         assertThat(provisions.findByClaimId(201L).orElseThrow().getStatut()).isEqualTo(ProvisionStatus.ACQUISE);
+    }
+
+    @Test
+    void sameFactUnderANewEventIdReservesNothingMore() throws Exception {
+        BigDecimal before = available();
+        SinistrePoliceValideeEvent validated = validated(206, "4200.00");
+        SinistrePoliceValideeEvent republished = validated(206, "4200.00");
+        send(SinistrePoliceValideeEvent.TOPIC, 206, validated);
+        send(SinistrePoliceValideeEvent.TOPIC, 206, republished);
+
+        await().atMost(Duration.ofSeconds(20)).until(() -> processedEvents.existsById(republished.eventId()));
+        assertThat(available()).isEqualByComparingTo(before.subtract(new BigDecimal("3700.00")));
+        assertThat(outbox.findAll()).filteredOn(row -> row.getClePartition().equals("206")).hasSize(1);
     }
 
     @Test

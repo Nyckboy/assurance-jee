@@ -1,8 +1,8 @@
 package ma.sinistrepro.claims.service;
 
 import java.util.List;
+import java.util.UUID;
 
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ma.sinistrepro.claims.exception.InvalidClaimStatusException;
@@ -13,6 +13,7 @@ import ma.sinistrepro.claims.domain.ClaimFile;
 import ma.sinistrepro.claims.domain.ClaimStatus;
 import ma.sinistrepro.claims.domain.Expertise;
 import ma.sinistrepro.claims.event.ExpertiseCompletedEvent;
+import ma.sinistrepro.claims.event.OutboxPublisher;
 import ma.sinistrepro.claims.repository.ClaimFileRepository;
 import ma.sinistrepro.claims.repository.ExpertiseRepository;
 
@@ -21,16 +22,16 @@ public class ExpertiseServiceImpl implements ExpertiseService {
 
     private final ExpertiseRepository expertiseRepository;
     private final ClaimFileRepository claimFileRepository;
-    private final ApplicationEventPublisher eventPublisher;
+    private final OutboxPublisher outboxPublisher;
 
     public ExpertiseServiceImpl(
             ExpertiseRepository expertiseRepository,
             ClaimFileRepository claimFileRepository,
-            ApplicationEventPublisher eventPublisher) {
+            OutboxPublisher outboxPublisher) {
 
         this.expertiseRepository = expertiseRepository;
         this.claimFileRepository = claimFileRepository;
-        this.eventPublisher = eventPublisher;
+        this.outboxPublisher = outboxPublisher;
     }
 
     @Override
@@ -79,11 +80,10 @@ public class ExpertiseServiceImpl implements ExpertiseService {
         claim.setStatut(ClaimStatus.EN_EXPERTISE);
         claim.setMontantRetenu(expertise.getMontantEstime());
 
-        // Trigger the event after saving the expertise.
-        // ExpertiseEventProducer publishes to Kafka only after commit.
-        eventPublisher.publishEvent(
-                new ExpertiseCompletedEvent(claim.getId())
-        );
+        // Written to the outbox in this transaction, sent to Kafka after the commit.
+        UUID eventId = UUID.randomUUID();
+        outboxPublisher.publish(ExpertiseCompletedEvent.TOPIC, claim.getId(), eventId,
+                new ExpertiseCompletedEvent(eventId, claim.getId()));
 
         return saved;
     }

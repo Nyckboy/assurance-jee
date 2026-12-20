@@ -37,7 +37,10 @@ import org.springframework.web.context.WebApplicationContext;
  * and the error responses of ApiExceptionHandler.
  */
 @SpringBootTest
-@EmbeddedKafka(partitions = 1, topics = {"claim-declared", "expertise-completed"},
+@EmbeddedKafka(
+        // Small files: the default ones reserve about 1 GB per test class.
+        brokerProperties = {"offsets.topic.num.partitions=1", "log.index.size.max.bytes=1048576"},
+        partitions = 1, topics = {"claim-declared", "expertise-completed"},
         bootstrapServersProperty = "spring.kafka.bootstrap-servers")
 class ClaimApiTests {
 

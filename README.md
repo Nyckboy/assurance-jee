@@ -52,7 +52,7 @@ Integrations:
 
 ## Tech stack
 
-Java 21 · Spring Boot 4 · Spring Cloud (Gateway, Config, Eureka, OpenFeign) · Spring Data JPA · H2 (temporary, in-memory) · Kafka · Maven
+Java 21 · Spring Boot 4 · Spring Cloud (Gateway, Config, Eureka, OpenFeign) · Spring Data JPA · H2 (files) · Kafka · Maven
 
 ## Project status
 
@@ -66,6 +66,7 @@ Java 21 · Spring Boot 4 · Spring Cloud (Gateway, Config, Eureka, OpenFeign) ·
 | Indemnity service | Done: indemnity CRUD, calculation and payment (claim and coverage checked through Feign), consumes `expertise-completed`, publishes `indemnity-paid` |
 | Kafka broker | Done: native single-node broker started by `scripts/start-kafka.ps1`; full event cycle verified with Mailpit |
 | Saga (TP V8.0) | Done: choreographed claim creation (`POST /api/claims/new`), provision fund, compensation |
+| Outbox and inbox (TP V8.1) | Done: no event lost when Kafka is down, no effect applied twice, data kept in files |
 | Docker Compose | Planned |
 
 ## Getting started
@@ -85,6 +86,7 @@ See [docs/LOCAL_DEVELOPMENT.md](docs/LOCAL_DEVELOPMENT.md) for details.
 
 - [Architecture](docs/ARCHITECTURE.md): architecture diagram, class diagrams per microservice, remote references, claim sequence
 - [Saga](docs/SAGA.md): asynchronous claim creation, events, states, compensation, tests of TP V8.0
+- [Outbox and inbox](docs/OUTBOX.md): reliable events, TP V8.1, tests
 - [Cahier des charges](docs/CAHIER_DES_CHARGES.md): the project specification (source of truth, in French)
 - [Team workflow](docs/TEAM_WORKFLOW.md): service ownership, Git conventions, definition of done
 - [Local development](docs/LOCAL_DEVELOPMENT.md): running and testing locally

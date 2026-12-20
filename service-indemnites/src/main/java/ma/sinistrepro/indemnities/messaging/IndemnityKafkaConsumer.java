@@ -57,7 +57,7 @@ public class IndemnityKafkaConsumer {
 
         // Le service récupère les données officielles via OpenFeign,
         // vérifie la couverture et calcule l'indemnité.
-        indemnityService.handleExpertiseCompleted(event.claimId());
+        indemnityService.handleExpertiseCompleted(event);
 
         log.info(
                 "Indemnité préparée pour le sinistre {}",

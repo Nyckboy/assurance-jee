@@ -33,6 +33,8 @@ import static org.junit.jupiter.api.Assertions.*;
         "spring.cloud.discovery.enabled=false"
 })
 @EmbeddedKafka(
+        // Small files: the default ones reserve about 1 GB per test class.
+        brokerProperties = {"offsets.topic.num.partitions=1", "log.index.size.max.bytes=1048576"},
         partitions = 1,
         topics = "indemnity-paid",
         bootstrapServersProperty = "spring.kafka.bootstrap-servers"
@@ -59,6 +61,7 @@ class IndemnityPaidKafkaIntegrationTest {
         ClaimFile claim = claimFileRepository.save(newClaim());
 
         IndemnityPaidEvent event = new IndemnityPaidEvent(
+                java.util.UUID.randomUUID(),
                 10L,
                 claim.getId(),
                 claim.getPolicyId(),
@@ -106,6 +109,7 @@ class IndemnityPaidKafkaIntegrationTest {
         ClaimFile claim = claimFileRepository.save(newClaim());
 
         IndemnityPaidEvent event = new IndemnityPaidEvent(
+                java.util.UUID.randomUUID(),
                 11L,
                 claim.getId(),
                 999L,

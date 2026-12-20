@@ -12,8 +12,8 @@ import ma.sinistrepro.indemnities.exception.ResourceNotFoundException;
 import ma.sinistrepro.indemnities.exception.ResourceConflictException;
 import ma.sinistrepro.indemnities.repository.IndemnityRepository;
 import org.junit.jupiter.api.BeforeEach;
-import ma.sinistrepro.indemnities.outbox.OutboxRepository;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import ma.sinistrepro.indemnities.messaging.OutboxPublisher;
+import ma.sinistrepro.indemnities.messaging.ProcessedEventJournal;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -413,10 +413,10 @@ class IndemnityServiceTest {
         calculated.setId(1L);
         calculated.setClaimId(10L);
         calculated.setStatut(IndemnityStatus.CALCULEE);
-        OutboxRepository outbox = mock(OutboxRepository.class);
+        OutboxPublisher outbox = mock(OutboxPublisher.class);
         IndemnityService service = new IndemnityService(indemnityRepository, claimServiceClient,
-                policyServiceClient, indemnityCalculator, outbox, new ObjectMapper(),
-                mock(ProvisionService.class));
+                policyServiceClient, indemnityCalculator, outbox,
+                mock(ProvisionService.class), mock(ProcessedEventJournal.class));
         when(indemnityRepository.findById(1L)).thenReturn(Optional.of(calculated));
         when(claimServiceClient.getClaimById(10L)).thenReturn(claimWithStatus("REFUSE"));
 

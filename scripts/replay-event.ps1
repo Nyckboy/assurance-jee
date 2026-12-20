@@ -5,6 +5,8 @@ param(
     [Parameter(Mandatory)][long]$ClaimId,
     # Topic to send it to (default: the same one)
     [string]$To = $Topic,
+    # Give the copy a new eventId: the same fact published again, instead of the same message replayed
+    [switch]$NewEventId,
     [string]$KafkaHome = $(if ($env:KAFKA_HOME) { $env:KAFKA_HOME } else { Join-Path $HOME 'tools\kafka' }),
     [string]$BootstrapServer = 'localhost:9092'
 )
@@ -12,6 +14,8 @@ param(
 # Sends an existing saga message again, to test replays and compensation by hand:
 #   Replay (TP, test T1):       .\scripts\replay-event.ps1 -Topic sinistre.police.validee -ClaimId 1
 #   Cancellation (TP, test 4):  .\scripts\replay-event.ps1 -Topic sinistre.confirme -To sinistre.annule -ClaimId 1
+#   Inbox (TP V8.1, T-inbox):   .\scripts\replay-event.ps1 -Topic sinistre.confirme -ClaimId 1
+#   Same, new eventId:          .\scripts\replay-event.ps1 -Topic sinistre.confirme -ClaimId 1 -NewEventId
 
 # Kafka's .bat tools print harmless warnings on stderr: their exit codes decide success.
 $ErrorActionPreference = 'Continue'
@@ -27,6 +31,10 @@ $last = $messages | Where-Object { $_ -like "$ClaimId#{*" } | Select-Object -Las
 if (-not $last) {
     Write-Error "No message for claim $ClaimId on $Topic."
     exit 1
+}
+
+if ($NewEventId) {
+    $last = $last -replace '"eventId":"[^"]+"', ('"eventId":"' + [guid]::NewGuid() + '"')
 }
 
 $last | & (Join-Path $bin 'kafka-console-producer.bat') --bootstrap-server $BootstrapServer --topic $To `
