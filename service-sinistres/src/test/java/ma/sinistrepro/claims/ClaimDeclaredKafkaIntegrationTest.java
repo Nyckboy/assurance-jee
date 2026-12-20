@@ -32,7 +32,10 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 @SpringBootTest
-@EmbeddedKafka(partitions = 1, topics = "claim-declared",
+@EmbeddedKafka(
+        // Small files: the default ones reserve about 1 GB per test class.
+        brokerProperties = {"offsets.topic.num.partitions=1", "log.index.size.max.bytes=1048576"},
+        partitions = 1, topics = "claim-declared",
         bootstrapServersProperty = "spring.kafka.bootstrap-servers")
 class ClaimDeclaredKafkaIntegrationTest {
 

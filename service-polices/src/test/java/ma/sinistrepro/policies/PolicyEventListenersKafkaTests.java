@@ -24,7 +24,10 @@ import org.springframework.kafka.test.context.EmbeddedKafka;
         "spring.kafka.listener.auto-startup=true",
         "spring.kafka.consumer.auto-offset-reset=earliest"
 })
-@EmbeddedKafka(topics = {ClaimDeclaredListener.TOPIC, IndemnityPaidListener.TOPIC}, bootstrapServersProperty = "spring.kafka.bootstrap-servers")
+@EmbeddedKafka(
+        // Small files: the default ones reserve about 1 GB per test class.
+        brokerProperties = {"offsets.topic.num.partitions=1", "log.index.size.max.bytes=1048576"},
+        topics = {ClaimDeclaredListener.TOPIC, IndemnityPaidListener.TOPIC}, bootstrapServersProperty = "spring.kafka.bootstrap-servers")
 class PolicyEventListenersKafkaTests {
 
     @Autowired
